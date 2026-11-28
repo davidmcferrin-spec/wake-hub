@@ -1241,9 +1241,9 @@ function closeMenus() {
 }
 
 function armMenuScroll() {
-  // Ignore a scroll that the open itself causes, then arm before the next turn.
+  // The open can scroll the page. Ignore that scroll, then honor the next one.
   menuScrollArmed = false;
-  queueMicrotask(() => { menuScrollArmed = true; });
+  requestAnimationFrame(() => { menuScrollArmed = true; });
 }
 
 function restoreTransient(saved) {
