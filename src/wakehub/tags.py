@@ -14,7 +14,7 @@ from wakehub.hub import Hub
 
 log = logging.getLogger("wakehub.tags")
 
-TABLES = ("devices", "pdus", "amt_endpoints", "jetkvm_endpoints", "plugs", "ups_cards", "rokus", "pdu_outlets")
+TABLES = ("devices", "pdus", "amt_endpoints", "jetkvm_endpoints", "plugs", "ups_cards", "rokus", "samsung_tvs", "pdu_outlets")
 
 
 def tag_key(value: object) -> str:

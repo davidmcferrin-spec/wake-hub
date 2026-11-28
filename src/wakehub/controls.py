@@ -21,11 +21,12 @@ _LINKS = (
     ("jetkvm_endpoints", "jetkvm", "jetkvm_id"),
     ("plugs", "plug", "plug_id"),
     ("rokus", "roku", "roku_id"),
+    ("samsung_tvs", "samsung", "samsung_id"),
 )
 
 # These can wake or shut down the machine itself. A meter plug must not jump ahead of them.
 _BEFORE_WOL = {"amt", "jetkvm"}
-_AFTER_WOL = {"plug", "pdu", "ups", "roku"}
+_AFTER_WOL = {"plug", "pdu", "ups", "roku", "samsung"}
 _FOLDED = "control_folded"
 _ORDER = "control_order_v1"
 

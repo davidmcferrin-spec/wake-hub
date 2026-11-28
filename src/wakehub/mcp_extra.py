@@ -261,6 +261,56 @@ def register(server) -> None:
 
     @server.tool()
     @expose
+    def list_samsung() -> list[dict[str, Any]]:
+        """List Samsung TVs. Tokens are not included; token_set says whether Pair has stored one."""
+        return ends.list_samsung(get_hub())
+
+    @server.tool()
+    @expose
+    def add_samsung(name: str, host: str, mac: str | None = None, device_id: int | None = None, tags: list[str] | None = None) -> dict[str, Any]:
+        """Add a Samsung TV by IP and MAC. Power on uses Wake-on-LAN, so the TV needs Power On with Mobile or network standby. Pair before sending keys."""
+        return ends.add_samsung(get_hub(), {"name": name, "host": host, "mac": mac, "device_id": device_id, "tags": tags})
+
+    @server.tool()
+    @expose
+    def update_samsung(samsung_id: int, name: str | None = None, host: str | None = None, mac: str | None = None, device_id: int | None = None, tags: list[str] | None = None) -> dict[str, Any]:
+        """Edit a Samsung TV. Omit a field to leave it unchanged. The token is not edited here."""
+        payload = {key: value for key, value in {"name": name, "host": host, "mac": mac, "device_id": device_id, "tags": tags}.items() if value is not None}
+        return ends.update_samsung(get_hub(), samsung_id, payload)
+
+    @server.tool()
+    @expose
+    def remove_samsung(samsung_id: int) -> dict[str, Any]:
+        """Remove a Samsung TV record. This does not change the TV."""
+        ends.remove_samsung(get_hub(), samsung_id)
+        return {"removed": samsung_id}
+
+    @server.tool()
+    @expose
+    def samsung_status(samsung_id: int) -> dict[str, Any]:
+        """Read Samsung power state from the TV's device info page. Unreachable is reported as off."""
+        return actions.samsung_status(get_hub(), samsung_id)
+
+    @server.tool()
+    @expose
+    def samsung_power(samsung_id: int, action: str, confirm: bool = False) -> dict[str, Any]:
+        """Turn a Samsung TV on with Wake-on-LAN, or off with KEY_POWER. off requires confirm=true. On also sends KEY_POWER when the TV is already reachable and in standby."""
+        return actions.samsung_power(get_hub(), samsung_id, action, confirm=confirm, source="mcp")
+
+    @server.tool()
+    @expose
+    def samsung_pair(samsung_id: int) -> dict[str, Any]:
+        """Connect so the TV shows Allow. Press Allow on the TV. The token that comes back is stored encrypted."""
+        return actions.samsung_pair(get_hub(), samsung_id, source="mcp")
+
+    @server.tool()
+    @expose
+    def samsung_key(samsung_id: int, key: str) -> dict[str, Any]:
+        """Send one remote key, such as KEY_VOLUP, KEY_MUTE, KEY_HOME, or KEY_ENTER. The TV must already be paired."""
+        return actions.samsung_key(get_hub(), samsung_id, key, source="mcp")
+
+    @server.tool()
+    @expose
     def list_tags() -> list[str]:
         """List the tags used on computers and hardware. Matching is case-insensitive."""
         from wakehub.tags import list_tags as collect
