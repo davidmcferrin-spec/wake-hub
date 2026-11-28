@@ -503,3 +503,20 @@ def register(server) -> None:
 
         remove_profile(get_hub(), profile_id, force=force)
         return {"removed": profile_id}
+
+    @server.tool()
+    @expose
+    def homeassistant_yaml(base_url: str = "", kinds: str = "", exclude_kinds: str = "", tags: str = "", exclude_tags: str = "", scan_interval: int = 30) -> str:
+        """Build a Home Assistant package for the current inventory. The token is not included; the file uses !secret wakehub_token. Pass base_url as the address Home Assistant will call. If you omit it, a saved public_url or base_url setting is used when one is set; otherwise the default is http://127.0.0.1:8765, which is this machine and not a LAN address. kinds and exclude_kinds are comma-separated (device, pdu, amt, jetkvm, plug, ups, roku, samsung, tag, salvo). tags and exclude_tags filter records. scan_interval is how often Home Assistant polls status, in seconds."""
+        from wakehub.homeassistant import build_package, default_base_url
+
+        hub = get_hub()
+        return build_package(
+            hub,
+            base_url=base_url.strip() or default_base_url(hub),
+            kinds=kinds,
+            exclude_kinds=exclude_kinds,
+            tags=tags,
+            exclude_tags=exclude_tags,
+            scan_interval=scan_interval,
+        )

@@ -116,6 +116,13 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability("remove_salvo", "Remove a salvo", "DELETE", "/api/v1/salvos/{salvo}", "remove_salvo"),
     Capability("duplicate_salvo", "Copy a salvo", "POST", "/api/v1/salvos/{salvo}/duplicate", "duplicate_salvo"),
     Capability("run_salvo", "Preview or run a salvo", "POST", "/api/v1/salvos/{salvo}/run", "run_salvo"),
+    Capability(
+        "homeassistant_yaml",
+        "Build Home Assistant YAML for the current inventory",
+        "GET",
+        "/api/v1/homeassistant.yaml",
+        "homeassistant_yaml",
+    ),
 )
 
 

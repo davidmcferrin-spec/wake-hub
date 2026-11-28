@@ -38,6 +38,7 @@ const titles = {
   salvos: ["Sequences", "Salvos"],
   history: ["Log", "History"],
   settings: ["Access", "Settings"],
+  homeassistant: ["Configuration", "Home Assistant"],
 };
 
 function $(id) {
@@ -1133,7 +1134,7 @@ function readRoute() {
   const slash = raw.indexOf("/");
   const head = decodeURIComponent(slash === -1 ? raw : raw.slice(0, slash));
   const tail = decodeURIComponent(slash === -1 ? "" : raw.slice(slash + 1));
-  const pages = { devices: "devices", scan: "scan", hardware: "power", salvos: "salvos", history: "history", settings: "settings" };
+  const pages = { devices: "devices", scan: "scan", hardware: "power", salvos: "salvos", history: "history", settings: "settings", homeassistant: "homeassistant" };
   if (head === "devices") return { page: "devices", slug: /^\d+$/.test(tail) ? tail : "" };
   if (head === "salvos") return { page: "salvos", slug: tail };
   if (head === "hardware") return { page: "power", slug: tail };
@@ -1240,6 +1241,7 @@ function closeMenus() {
 }
 
 function armMenuScroll() {
+  // The open can scroll the page. Ignore that scroll, then honor the next one.
   menuScrollArmed = false;
   requestAnimationFrame(() => { menuScrollArmed = true; });
 }
@@ -1282,6 +1284,95 @@ function restoreTransient(saved) {
   }
 }
 
+const HA_KINDS = ["device", "pdu", "amt", "jetkvm", "plug", "ups", "roku", "samsung", "tag", "salvo"];
+
+function renderHomeAssistant() {
+  const origin = window.location.origin;
+  const kinds = HA_KINDS.map((kind) => `<label class="check"><input type="checkbox" name="ha-kind" value="${kind}" checked> ${kind}</label>`).join("");
+  $("view").innerHTML = `
+    <p class="lede">Paste the package into Home Assistant. The access token is not in the file.</p>
+    <ol class="setup-steps">
+      <li>Add <span class="token">wakehub_token: "Bearer &lt;token&gt;"</span> to secrets.yaml. The token is on the Settings page.</li>
+      <li>Save the download as wakehub.yaml next to configuration.yaml.</li>
+      <li>In configuration.yaml, add homeassistant: packages: wakehub: !include wakehub.yaml. To split it instead, paste each top-level key into configuration.yaml.</li>
+      <li>Restart Home Assistant, or reload YAML configuration.</li>
+    </ol>
+    <form id="ha-form" class="stack">
+      <label>Base URL <input id="ha-base" name="base_url" value="${escapeHtml(origin)}"></label>
+      <div class="kind-picks" aria-label="Kinds to include">${kinds}</div>
+      <label>Exclude kinds <input id="ha-exclude-kinds" name="exclude_kinds" placeholder="roku, salvo"></label>
+      <label>Tags <input id="ha-tags" name="tags" placeholder="Office, Lights"></label>
+      <label>Exclude tags <input id="ha-exclude-tags" name="exclude_tags" placeholder="Spare"></label>
+      <label>Sensor poll seconds <input id="ha-interval" name="scan_interval" type="number" min="1" max="86400" value="30"></label>
+      <div class="row-actions">
+        <button type="button" class="primary" data-cap="homeassistant_yaml" data-fields="base_url,exclude_kinds,exclude_tags,kinds,scan_interval,tags">Generate</button>
+        <button type="button" class="ghost" id="ha-copy">Copy</button>
+        <button type="button" class="ghost" id="ha-download">Download .yaml</button>
+      </div>
+    </form>
+    <textarea id="ha-yaml" class="yaml-box" readonly aria-label="Home Assistant YAML"></textarea>`;
+  $("ha-copy").addEventListener("click", () => {
+    const text = $("ha-yaml").value;
+    if (!text) {
+      showBanner("Generate the YAML first.", true);
+      return;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showBanner("Copied"), () => showBanner("Select the YAML and copy it.", true));
+    } else {
+      showBanner("Select the YAML and copy it.", true);
+    }
+  });
+  $("ha-download").addEventListener("click", () => {
+    const text = $("ha-yaml").value;
+    if (!text) {
+      showBanner("Generate the YAML first.", true);
+      return;
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text], { type: "text/yaml" }));
+    link.download = "wakehub.yaml";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  });
+  loadHomeAssistant().catch((error) => showBanner(error.message, true, error.existing));
+}
+
+let homeAssistantLoad = 0;
+
+async function loadHomeAssistant() {
+  const box = $("ha-yaml");
+  if (!box) return;
+  const load = ++homeAssistantLoad;
+  const selected = [...document.querySelectorAll("input[name=ha-kind]:checked")].map((item) => item.value);
+  if (!selected.length) {
+    showBanner("Choose at least one kind.", true);
+    return;
+  }
+  const params = new URLSearchParams({
+    base_url: $("ha-base").value.trim(),
+    kinds: selected.join(","),
+    exclude_kinds: $("ha-exclude-kinds").value.trim(),
+    tags: $("ha-tags").value.trim(),
+    exclude_tags: $("ha-exclude-tags").value.trim(),
+    scan_interval: $("ha-interval").value.trim() || "30",
+  });
+  const response = await fetch(`/api/v1/homeassistant.yaml?${params}`, {
+    headers: { Authorization: `Bearer ${state.token}` },
+  });
+  if (load !== homeAssistantLoad) return;
+  const text = await response.text();
+  if (!response.ok) {
+    let message = "Could not build the YAML.";
+    try {
+      message = JSON.parse(text).message || message;
+    } catch (_error) { /* the body was not JSON */ }
+    showBanner(message, true);
+    return;
+  }
+  box.value = text;
+}
+
 function render() {
   const transient = captureTransient();
   const [kicker, title] = titles[state.page] || ["Wake Hub", "Wake Hub"];
@@ -1303,6 +1394,7 @@ function render() {
   if (state.page === "salvos") renderSalvos();
   if (state.page === "history") renderHistory();
   if (state.page === "settings") renderSettings();
+  if (state.page === "homeassistant") renderHomeAssistant();
   if (state.page === "devices" && state.focus && state.focus.kind === "device") {
     const device = (state.devices || []).find((item) => item.id === Number(state.focus.id));
     if (device) {
@@ -1899,13 +1991,22 @@ window.addEventListener("hashchange", () => {
 window.addEventListener("resize", () => {
   document.querySelectorAll(".more .menu:not(.hidden)").forEach((menu) => placeMenu(menu.parentElement));
 });
-window.addEventListener("scroll", () => {
-  if (menuScrollArmed) closeMenus();
-}, true);
-window.addEventListener("wheel", (event) => {
+function menuConsumesScroll(menu, target) {
+  if (!menu || !target) return false;
+  const inside = target === menu || (menu.contains && menu.contains(target));
+  return inside && menu.scrollHeight > menu.clientHeight + 1;
+}
+
+window.addEventListener("scroll", (event) => {
   if (!menuScrollArmed) return;
   const menu = document.querySelector(".more .menu:not(.hidden)");
-  if (menu && menu.contains(event.target) && menu.scrollHeight > menu.clientHeight + 1) return;
+  if (menuConsumesScroll(menu, event.target)) return;
+  closeMenus();
+}, true);
+window.addEventListener("wheel", (event) => {
+  const menu = document.querySelector(".more .menu:not(.hidden)");
+  if (!menu) return;
+  if (menuConsumesScroll(menu, event.target)) return;
   closeMenus();
 }, { capture: true, passive: true });
 document.addEventListener("keydown", (event) => {

@@ -1397,6 +1397,7 @@ window.CONTROL_HANDLERS = {
   add_from_scan(el) { return window.handlePowerCap(el); },
   device_metrics(el) { return onClick({ target: el }); },
   list_metrics(el) { return window.handlePowerCap(el); },
+  homeassistant_yaml() { return loadHomeAssistant(); },
 };
 
 function powerConfirm(device, action, method) {
