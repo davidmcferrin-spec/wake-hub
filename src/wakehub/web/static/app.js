@@ -1241,8 +1241,9 @@ function closeMenus() {
 }
 
 function armMenuScroll() {
+  // Ignore a scroll that the open itself causes, then arm before the next turn.
   menuScrollArmed = false;
-  requestAnimationFrame(() => { menuScrollArmed = true; });
+  queueMicrotask(() => { menuScrollArmed = true; });
 }
 
 function restoreTransient(saved) {
@@ -1994,9 +1995,9 @@ window.addEventListener("scroll", () => {
   if (menuScrollArmed) closeMenus();
 }, true);
 window.addEventListener("wheel", (event) => {
-  if (!menuScrollArmed) return;
   const menu = document.querySelector(".more .menu:not(.hidden)");
-  if (menu && menu.contains(event.target) && menu.scrollHeight > menu.clientHeight + 1) return;
+  if (!menu) return;
+  if (menu.contains(event.target) && menu.scrollHeight > menu.clientHeight + 1) return;
   closeMenus();
 }, { capture: true, passive: true });
 document.addEventListener("keydown", (event) => {
