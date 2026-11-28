@@ -83,7 +83,38 @@ Tools: `list_devices`, `get_device`, `add_device`, `update_device`, `remove_devi
 
 ## Home Assistant
 
-The Home Assistant page builds one package file from the current inventory. Paste it into Home Assistant. There is no custom integration.
+Wake Hub can be added as a custom integration, or as a YAML package generated from the Home Assistant page. The integration is the one to install. The YAML file is the paste-in alternative and does not need the integration.
+
+### Custom integration
+
+The integration is `custom_components/wakehub` in this repository.
+
+Manual install:
+
+1. Copy `custom_components/wakehub` into Home Assistant's `config/custom_components/wakehub`.
+2. Restart Home Assistant.
+3. Add the Wake Hub integration. Enter the Wake Hub URL and the API access token from Settings.
+4. Options set the poll interval and which kinds to load.
+
+This repository is private. HACS cannot download a private repository. HACS can be used later only if this repository is public, or if a public repository contains just the integration. Do not expect `HACS` → `Add repository` to work against this private GitHub URL.
+
+The integration adds one Home Assistant device per Wake Hub record:
+
+- Switch: computers that have a power method other than Wake-on-LAN, PDU outlets, plugs, Rokus, Samsung TVs, and AMT.
+- Button: wake for a Wake-on-LAN-only computer, reboot and shutdown, JetKVM presses, PDU outlet reboot, UPS commands, Samsung volume up, volume down, and mute, tag wake/on/off, and salvo run.
+- Binary sensor: computer and JetKVM reachability, and whether a UPS is on battery.
+- Sensor: UPS load percent.
+
+Pressing off in Home Assistant sends `confirm: true`, because that press is the confirmation Wake Hub asks for.
+
+Services:
+
+- `wakehub.send_samsung_key` with the Samsung TV device and a `KEY_` name.
+- `wakehub.run_salvo` with the salvo slug.
+
+### YAML package
+
+The Home Assistant page also builds one package file from the current inventory.
 
 The file uses `rest_command` for each action, the `rest` platform for on/off state, `template` switches that tie those sensors to the on and off commands, and `script` or `button` entries for one-shot actions (salvos, tag actions, Samsung volume and mute, wake, reboot).
 

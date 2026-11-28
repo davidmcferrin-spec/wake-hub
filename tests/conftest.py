@@ -3,17 +3,13 @@ import threading
 import time
 
 import pytest
-import uvicorn
-from fastapi.testclient import TestClient
-
-from wakehub.api import create_app
-from wakehub.clients.synaccess import SynaccessClient
-from wakehub.config import Settings
-from wakehub.hub import Hub
 
 
 @pytest.fixture
 def hub(tmp_path):
+    from wakehub.config import Settings
+    from wakehub.hub import Hub
+
     settings = Settings(
         config_dir=tmp_path / "config",
         data_dir=tmp_path / "data",
@@ -31,6 +27,12 @@ def hub(tmp_path):
 
 @pytest.fixture(autouse=True)
 def pdu_names_offline(monkeypatch):
+    try:
+        from wakehub.clients.synaccess import SynaccessClient
+    except ImportError:
+        # The Home Assistant job does not install the Wake Hub package.
+        return
+
     def offline(self, *_args, **_kwargs):
         from wakehub.errors import UpstreamError
 
@@ -52,6 +54,10 @@ def pdu_names_offline(monkeypatch):
 
 @pytest.fixture
 def client(hub):
+    from fastapi.testclient import TestClient
+
+    from wakehub.api import create_app
+
     app = create_app(hub)
     with TestClient(app) as test_client:
         test_client.headers["Authorization"] = f"Bearer {hub.token}"
@@ -60,6 +66,10 @@ def client(hub):
 
 @pytest.fixture
 def live_server(hub):
+    import uvicorn
+
+    from wakehub.api import create_app
+
     app = create_app(hub)
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))

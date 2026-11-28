@@ -1,0 +1,30 @@
+send_samsung_key:
+  name: Send Samsung key
+  description: Send one remote key to a Samsung TV. The TV must already be paired in Wake Hub.
+  fields:
+    device_id:
+      name: Device
+      description: The Samsung TV.
+      required: true
+      selector:
+        device:
+          integration: wakehub
+    key:
+      name: Key
+      description: A KEY_ name, such as KEY_VOLUP or KEY_MUTE.
+      required: true
+      example: KEY_VOLUP
+      selector:
+        text:
+
+run_salvo:
+  name: Run salvo
+  description: Run a saved salvo. Confirm is sent because the action was started here.
+  fields:
+    slug:
+      name: Slug
+      description: The salvo slug, such as all-lights-off.
+      required: true
+      example: all-lights-off
+      selector:
+        text:

@@ -1290,7 +1290,8 @@ function renderHomeAssistant() {
   const origin = window.location.origin;
   const kinds = HA_KINDS.map((kind) => `<label class="check"><input type="checkbox" name="ha-kind" value="${kind}" checked> ${kind}</label>`).join("");
   $("view").innerHTML = `
-    <p class="lede">Paste the package into Home Assistant. The access token is not in the file.</p>
+    <p class="lede">Install the custom integration, or paste the YAML package below. The integration lives in custom_components/wakehub. Copy that folder into Home Assistant's config/custom_components and restart. This repository is private, so HACS cannot download it. HACS needs a public repository, or a public copy of just that folder. Then add Wake Hub and enter the URL and access token.</p>
+    <p class="lede">The YAML package is the paste-in alternative. The access token is not in the file.</p>
     <ol class="setup-steps">
       <li>Add <span class="token">wakehub_token: "Bearer &lt;token&gt;"</span> to secrets.yaml. The token is on the Settings page.</li>
       <li>Save the download as wakehub.yaml next to configuration.yaml.</li>

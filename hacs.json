@@ -1,0 +1,7 @@
+{
+  "name": "Wake Hub",
+  "content_in_root": false,
+  "render_readme": true,
+  "domains": ["switch", "button", "sensor", "binary_sensor"],
+  "homeassistant": "2025.1.0"
+}
