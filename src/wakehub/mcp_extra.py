@@ -294,7 +294,7 @@ def register(server) -> None:
     @server.tool()
     @expose
     def samsung_power(samsung_id: int, action: str, confirm: bool = False) -> dict[str, Any]:
-        """Turn a Samsung TV on with Wake-on-LAN, or off with KEY_POWER. off requires confirm=true. On also sends KEY_POWER when the TV is already reachable and in standby."""
+        """Turn a Samsung TV on or off. On sends KEY_POWER when the TV is reachable and not on, and Wake-on-LAN only when it is unreachable and a MAC is stored. Off sends KEY_POWER and requires confirm=true."""
         return actions.samsung_power(get_hub(), samsung_id, action, confirm=confirm, source="mcp")
 
     @server.tool()

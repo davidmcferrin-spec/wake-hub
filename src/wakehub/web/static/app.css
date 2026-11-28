@@ -277,7 +277,27 @@ button.sr-only {
 
 .search-line { display: flex; flex: 1 1 16rem; align-items: center; gap: var(--gap); min-width: 0; }
 
-.search-line input { flex: 1; }
+.search-line input { flex: 1; min-width: 0; }
+
+/* The search field shrinks. The type filter keeps its width and stays on this row from 720px up. */
+.device-toolbar .search-line { flex: 1 1 auto; min-width: min(100%, 8rem); }
+
+.device-toolbar .type-filter {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  margin: 0;
+}
+
+.device-toolbar .search-line input { min-width: 8rem; }
+
+#tag-suggest:empty { display: none; }
+
+@media (min-width: 720px) {
+  .device-toolbar { flex-wrap: nowrap; }
+}
 
 .bulk-bar {
   margin: 0 0 var(--s3);

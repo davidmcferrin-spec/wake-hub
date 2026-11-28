@@ -32,7 +32,7 @@ CASES = [
     ("jetkvm", "shutdown", "presses the power button"),
     ("roku", "on", "PowerOn key"),
     ("roku", "off", "PowerOff key"),
-    ("samsung", "on", "Wake-on-LAN, then KEY_POWER if the TV is in standby"),
+    ("samsung", "on", "KEY_POWER when the TV is reachable and not on; Wake-on-LAN only when it is unreachable and a MAC is stored"),
     ("samsung", "off", "KEY_POWER"),
 ]
 

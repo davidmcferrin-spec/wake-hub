@@ -890,13 +890,12 @@ function renderDevices() {
   }
   const kind = state.kindFilter || "all";
   $("view").innerHTML = `
-    <div class="toolbar">
+    <div class="toolbar device-toolbar">
       <form id="filter-form" class="search-line">
         <input id="device-search" name="q" data-cap="list_tags" data-fields="" placeholder="Search or #Office" aria-label="Search" value="${escapeHtml(searchValue())}" autocomplete="off">
         <button type="submit" class="sr-only" tabindex="-1" aria-hidden="true" data-cap="list_devices" data-fields="q,tag,tags">Search</button>
       </form>
-      <div id="tag-suggest" class="row-actions"></div>
-      <label>Type
+      <label class="type-filter">Type
         <select id="kind-filter" aria-label="Type">
           <option value="all">All</option>
           <option value="device">Computers</option>
@@ -910,6 +909,7 @@ function renderDevices() {
         </select>
       </label>
     </div>
+    <div id="tag-suggest" class="row-actions"></div>
     <div id="bulk-bar" class="bulk-bar hidden" role="region" aria-label="Actions for the current selection">
       <span id="bulk-label"></span>
       <button type="button" class="ghost" data-cap="tag_action" data-fields="action,confirm,tags" data-action="wake">Wake</button>
@@ -1902,6 +1902,12 @@ window.addEventListener("resize", () => {
 window.addEventListener("scroll", () => {
   if (menuScrollArmed) closeMenus();
 }, true);
+window.addEventListener("wheel", (event) => {
+  if (!menuScrollArmed) return;
+  const menu = document.querySelector(".more .menu:not(.hidden)");
+  if (menu && menu.contains(event.target) && menu.scrollHeight > menu.clientHeight + 1) return;
+  closeMenus();
+}, { capture: true, passive: true });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   const menu = document.querySelector(".more .menu:not(.hidden)");

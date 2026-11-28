@@ -270,7 +270,7 @@ def effect_note(kind: str, action: str) -> str:
         return f"{command['key']} key"
     if kind == "samsung":
         if command.get("wol"):
-            return "Wake-on-LAN, then KEY_POWER if the TV is in standby"
+            return "KEY_POWER when the TV is reachable and not on; Wake-on-LAN only when it is unreachable and a MAC is stored"
         return "KEY_POWER"
     return "magic packet"
 
