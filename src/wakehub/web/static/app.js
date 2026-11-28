@@ -906,7 +906,7 @@ function renderDevices() {
           <option value="plug">Plug</option>
           <option value="ups">UPS</option>
           <option value="roku">Roku</option>
-          <option value="samsung">Samsung TV</option>
+          <option value="samsung">Samsung</option>
         </select>
       </label>
     </div>
