@@ -77,9 +77,33 @@ Deleting a scan, clearing scan history, re-scanning with replace, or pruning old
 
 Streamable HTTP at `/mcp`, same bearer token. Without the token the endpoint is `401`.
 
-Tools: `list_devices`, `get_device`, `add_device`, `update_device`, `remove_device`, `bulk_remove`, `set_device_enabled`, `wake_device`, `power_action`, `device_status`, `list_status`, `list_actions`, `get_settings`, `update_settings`, `get_access_token`, `rotate_token`, `ui_login`, `ui_setup`, `ui_logout`, `get_ui_session`, `list_interfaces`, `test_target`, `list_credential_profiles`, `add_credential_profile`, `update_credential_profile`, `remove_credential_profile`, `list_pdus`, `add_pdu`, `update_pdu`, `remove_pdu`, `list_pdu_outlets`, `refresh_pdu_outlet_names`, `set_pdu_outlet`, `list_amt`, `add_amt`, `update_amt`, `remove_amt`, `amt_power_state`, `list_jetkvm`, `add_jetkvm`, `update_jetkvm`, `remove_jetkvm`, `jetkvm_status`, `jetkvm_power`, `jetkvm_console`, `list_plugs`, `add_plug`, `update_plug`, `remove_plug`, `plug_status`, `plug_power`, `list_ups`, `add_ups`, `update_ups`, `remove_ups`, `ups_status`, `ups_action`, `list_rokus`, `add_roku`, `update_roku`, `remove_roku`, `roku_status`, `roku_power`, `list_samsung`, `add_samsung`, `update_samsung`, `remove_samsung`, `samsung_status`, `samsung_power`, `samsung_pair`, `samsung_key`, `list_tags`, `tag_action`, `list_salvos`, `get_salvo`, `add_salvo`, `update_salvo`, `remove_salvo`, `duplicate_salvo`, `run_salvo`, `scan_subnet`, `list_scans`, `scan_results`, `delete_scan`, `clear_scans`, `rescan`, `add_from_scan`, `device_metrics`, `list_metrics`.
+Tools: `list_devices`, `get_device`, `add_device`, `update_device`, `remove_device`, `bulk_remove`, `set_device_enabled`, `wake_device`, `power_action`, `device_status`, `list_status`, `list_actions`, `get_settings`, `update_settings`, `get_access_token`, `rotate_token`, `ui_login`, `ui_setup`, `ui_logout`, `get_ui_session`, `list_interfaces`, `test_target`, `list_credential_profiles`, `add_credential_profile`, `update_credential_profile`, `remove_credential_profile`, `list_pdus`, `add_pdu`, `update_pdu`, `remove_pdu`, `list_pdu_outlets`, `refresh_pdu_outlet_names`, `set_pdu_outlet`, `list_amt`, `add_amt`, `update_amt`, `remove_amt`, `amt_power_state`, `list_jetkvm`, `add_jetkvm`, `update_jetkvm`, `remove_jetkvm`, `jetkvm_status`, `jetkvm_power`, `jetkvm_console`, `list_plugs`, `add_plug`, `update_plug`, `remove_plug`, `plug_status`, `plug_power`, `list_ups`, `add_ups`, `update_ups`, `remove_ups`, `ups_status`, `ups_action`, `list_rokus`, `add_roku`, `update_roku`, `remove_roku`, `roku_status`, `roku_power`, `list_samsung`, `add_samsung`, `update_samsung`, `remove_samsung`, `samsung_status`, `samsung_power`, `samsung_pair`, `samsung_key`, `list_tags`, `tag_action`, `list_salvos`, `get_salvo`, `add_salvo`, `update_salvo`, `remove_salvo`, `duplicate_salvo`, `run_salvo`, `homeassistant_yaml`, `scan_subnet`, `list_scans`, `scan_results`, `delete_scan`, `clear_scans`, `rescan`, `add_from_scan`, `device_metrics`, `list_metrics`.
 
 `tests/test_parity.py` fails if any of these is missing from the OpenAPI document, the MCP tool list, or a `data-cap` control in the UI.
+
+## Home Assistant
+
+The Home Assistant page builds one package file from the current inventory. Paste it into Home Assistant. There is no custom integration.
+
+The file uses `rest_command` for each action, the `rest` platform for on/off state, `template` switches that tie those sensors to the on and off commands, and `script` or `button` entries for one-shot actions (salvos, tag actions, Samsung volume and mute, wake, reboot).
+
+The access token is not in the file. Add this line to `secrets.yaml`:
+
+```yaml
+wakehub_token: "Bearer <token>"
+```
+
+One paste. In `configuration.yaml`:
+
+```yaml
+homeassistant:
+  packages:
+    wakehub: !include wakehub.yaml
+```
+
+To split the same keys instead of using a package, paste each top-level key (`rest_command`, `rest`, `template`, `script`) into `configuration.yaml`. Restart Home Assistant, or reload YAML configuration, after either change.
+
+The base URL defaults to the address you used to open Wake Hub and can be edited. Kinds and tags can be included or excluded. `scan_interval` is how often Home Assistant polls status, in seconds. `GET /api/v1/homeassistant.yaml` returns the same text.
 
 ## Integrating from another service
 

@@ -388,6 +388,32 @@ class AddFromScanIn(BaseModel):
 def control_router() -> APIRouter:
     router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_bearer)])
 
+    @router.get("/homeassistant.yaml", tags=["homeassistant"])
+    def homeassistant_yaml(
+        request: Request,
+        base_url: str = "",
+        kinds: str = "",
+        exclude_kinds: str = "",
+        tags: str = "",
+        exclude_tags: str = "",
+        scan_interval: int = 30,
+    ):
+        from fastapi.responses import PlainTextResponse
+
+        from wakehub.homeassistant import build_package
+
+        fallback = str(request.base_url).rstrip("/")
+        text = build_package(
+            get_hub(),
+            base_url=base_url.strip() or fallback,
+            kinds=kinds,
+            exclude_kinds=exclude_kinds,
+            tags=tags,
+            exclude_tags=exclude_tags,
+            scan_interval=scan_interval,
+        )
+        return PlainTextResponse(text, media_type="text/yaml")
+
     @router.get("/pdus", tags=["pdu"])
     def pdus() -> list[dict[str, Any]]:
         return list_pdus(get_hub())
