@@ -33,6 +33,10 @@ def suggest(
         add(50, "roku", "medium", "Roku MAC address", ["roku"])
     elif 8060 in ports:
         add(70, "roku", "medium", "Port 8060 is open", ["roku"])
+    if "samsung" in http:
+        add(100, "samsung", "high", "Samsung TV device info", ["samsung"])
+    elif _has(vendor, ("samsung",)) and 8001 in ports:
+        add(80, "samsung", "high", "Samsung vendor with port 8001", ["samsung"])
     if "jetkvm" in http or any("jetkvm" in name for name in names):
         add(100, "jetkvm", "high", "JetKVM status page or mDNS", ["jetkvm"])
     if "synaccess" in http:
@@ -92,4 +96,5 @@ def _prefill_kind(kind: str) -> str:
         "kasa": "plug",
         "ups": "ups",
         "roku": "roku",
+        "samsung": "samsung",
     }.get(kind, "device")

@@ -196,6 +196,20 @@ CREATE TABLE IF NOT EXISTS rokus (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS samsung_tvs (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    host TEXT NOT NULL,
+    mac TEXT,
+    token_enc TEXT,
+    device_id INTEGER,
+    tags TEXT NOT NULL DEFAULT '[]',
+    host_key TEXT,
+    mac_key TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS salvos (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
@@ -251,7 +265,7 @@ def connect(path: Path) -> sqlite3.Connection:
     _ensure_column(conn, "jetkvm_endpoints", "extension", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jetkvm_endpoints", "poll_metrics", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "jetkvm_endpoints", "username", "TEXT NOT NULL DEFAULT ''")
-    for table in ("pdus", "amt_endpoints", "jetkvm_endpoints", "plugs", "ups_cards", "rokus"):
+    for table in ("pdus", "amt_endpoints", "jetkvm_endpoints", "plugs", "ups_cards", "rokus", "samsung_tvs"):
         _ensure_column(conn, table, "credential_profile_id", "INTEGER")
         _ensure_column(conn, table, "host_key", "TEXT")
         _ensure_column(conn, table, "tags", "TEXT NOT NULL DEFAULT '[]'")

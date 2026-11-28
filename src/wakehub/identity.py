@@ -20,6 +20,7 @@ TABLES = {
     "plug": ("plugs", False),
     "ups": ("ups_cards", False),
     "roku": ("rokus", False),
+    "samsung": ("samsung_tvs", True),
 }
 
 LABELS = {
@@ -30,6 +31,7 @@ LABELS = {
     "plug": "plug",
     "ups": "UPS",
     "roku": "Roku",
+    "samsung": "Samsung TV",
 }
 
 

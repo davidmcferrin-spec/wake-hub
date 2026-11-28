@@ -340,7 +340,7 @@ def _step(hub: Hub, item: object, index: int) -> dict[str, Any]:
             raise WakeHubError(f"step {index + 1} needs a {kind} id")
         target_id = int(target_id)
     method = str(item.get("method") or "auto")
-    if method not in {"auto", "wol", "amt", "jetkvm", "plug", "pdu", "ups", "roku"}:
+    if method not in {"auto", "wol", "amt", "jetkvm", "plug", "pdu", "ups", "roku", "samsung"}:
         raise WakeHubError(f"step {index + 1} method must be auto or a control method")
     return {
         "target_kind": kind,

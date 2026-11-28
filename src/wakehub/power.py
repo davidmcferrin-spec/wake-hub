@@ -14,6 +14,9 @@ from wakehub.endpoints import (
     jetkvm_client,
     list_plugs,
     list_rokus,
+    list_samsung,
+    samsung_client,
+    store_samsung_token,
     outlet_labels,
     pdu_client,
     plug_client,
@@ -107,6 +110,11 @@ def dispatch_device(
         if mapped is None:
             raise WakeHubError(f"a Roku cannot {action}")
         return roku_power(hub, chosen["roku_id"], mapped, confirm=confirm, source=source)
+    if chosen["kind"] == "samsung":
+        mapped = {"on": "on", "off": "off"}.get(action)
+        if mapped is None:
+            raise WakeHubError(f"a Samsung TV cannot {action}")
+        return samsung_power(hub, chosen["samsung_id"], mapped, confirm=confirm, source=source)
     if chosen["kind"] == "ups":
         mapped = {"off": "turn_off", "shutdown": "shutdown", "reboot": "reboot", "cycle": "reboot", "on": "turn_on"}.get(action)
         if mapped is None:
@@ -147,8 +155,8 @@ def _fallback_from_amt(hub: Hub, row, source: str) -> dict[str, Any] | None:
 
 # Order in the device's methods list is the priority. A kind is skipped when it cannot do the action.
 _ACTION_KINDS = {
-    "on": {"wol", "plug", "pdu", "amt", "ups", "jetkvm", "roku"},
-    "off": {"plug", "pdu", "amt", "ups", "jetkvm", "roku"},
+    "on": {"wol", "plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung"},
+    "off": {"plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung"},
     "reboot": {"amt", "plug", "pdu", "ups", "jetkvm"},
     "cycle": {"plug", "pdu", "amt", "ups", "jetkvm"},
     "shutdown": {"amt", "ups", "jetkvm"},
@@ -166,6 +174,7 @@ _METHOD_LABEL = {
     "jetkvm": "JetKVM",
     "ups": "UPS",
     "roku": "Roku",
+    "samsung": "Samsung TV",
 }
 
 _ACTION_PHRASE = {
@@ -217,6 +226,12 @@ def client_command(kind: str, action: str) -> dict[str, Any]:
         if action not in KEYS:
             raise WakeHubError(f"a Roku cannot {action}")
         return {"key": KEYS[action]}
+    if kind == "samsung":
+        if action == "on":
+            return {"wol": True, "key": "KEY_POWER"}
+        if action == "off":
+            return {"key": "KEY_POWER"}
+        raise WakeHubError(f"a Samsung TV cannot {action}")
     if kind == "wol":
         if action != "on":
             raise WakeHubError("Wake-on-LAN only supports action on")
@@ -253,6 +268,10 @@ def effect_note(kind: str, action: str) -> str:
         return "turns the plug on" if command["set_on"] else "cuts power"
     if kind == "roku":
         return f"{command['key']} key"
+    if kind == "samsung":
+        if command.get("wol"):
+            return "KEY_POWER when the TV is reachable and not on; Wake-on-LAN only when it is unreachable and a MAC is stored"
+        return "KEY_POWER"
     return "magic packet"
 
 
@@ -395,6 +414,96 @@ def roku_power(hub: Hub, roku_id: int, action: str, *, confirm: bool, source: st
     return {"roku_id": roku_id, "action": action, "ok": True, **info}
 
 
+def _samsung_broadcast(hub: Hub, row) -> str:
+    if row["device_id"]:
+        device = hub.query_one("SELECT broadcast FROM devices WHERE id = ?", (row["device_id"],))
+        if device and device["broadcast"]:
+            return device["broadcast"]
+    return "255.255.255.255"
+
+
+def _samsung_state(client) -> dict[str, Any]:
+    try:
+        return client.device_info()
+    except Exception:
+        return {"reachable": False, "power_state": "Off", "on": False, "name": "", "model": "", "mac": ""}
+
+
+def samsung_status(hub: Hub, samsung_id: int) -> dict[str, Any]:
+    row, client = samsung_client(hub, samsung_id)
+    try:
+        info = _samsung_state(client)
+    finally:
+        client.close()
+    return {"samsung_id": samsung_id, "name": row["name"], **info}
+
+
+def samsung_pair(hub: Hub, samsung_id: int, *, source: str) -> dict[str, Any]:
+    row, client = samsung_client(hub, samsung_id)
+    try:
+        token = client.pair()
+    except Exception as exc:
+        record_action(hub, source=source, action="samsung_pair", ok=False, detail=str(exc), target_kind="samsung", target_id=samsung_id, target_name=row["name"])
+        client.close()
+        raise
+    client.close()
+    store_samsung_token(hub, samsung_id, token)
+    record_action(hub, source=source, action="samsung_pair", ok=True, detail="paired", target_kind="samsung", target_id=samsung_id, target_name=row["name"])
+    return {"samsung_id": samsung_id, "paired": True, "token_set": True}
+
+
+def samsung_power(hub: Hub, samsung_id: int, action: str, *, confirm: bool, source: str) -> dict[str, Any]:
+    if action not in {"on", "off"}:
+        raise WakeHubError("Samsung action must be on or off")
+    if action == "off" and confirm is not True:
+        raise ConfirmationRequired("off can turn the Samsung TV off; set confirm to true")
+    row, client = samsung_client(hub, samsung_id)
+    sent_wol = False
+    sent_key = False
+    info: dict[str, Any] = {"power_state": ""}
+    try:
+        info = _samsung_state(client)
+        if action == "on" and info.get("reachable") and info.get("power_state") != "On":
+            store_samsung_token(hub, samsung_id, client.send_key("KEY_POWER"))
+            sent_key = True
+            info = _samsung_state(client)
+        elif action == "on" and not info.get("reachable"):
+            if not row["mac"]:
+                raise WakeHubError("a Samsung TV needs a MAC address for Wake-on-LAN")
+            from wakehub.wol import build_magic_packet, send_magic_packet
+
+            send_magic_packet(build_magic_packet(row["mac"]), _samsung_broadcast(hub, row), 9)
+            sent_wol = True
+        elif action == "off" and info.get("reachable") and info.get("power_state") == "On":
+            store_samsung_token(hub, samsung_id, client.send_key("KEY_POWER"))
+            sent_key = True
+            info = _samsung_state(client)
+    except Exception as exc:
+        record_action(hub, source=source, action=f"samsung_{action}", ok=False, detail=str(exc), target_kind="samsung", target_id=samsung_id, target_name=row["name"])
+        client.close()
+        raise
+    client.close()
+    record_action(hub, source=source, action=f"samsung_{action}", ok=True, detail=str(info.get("power_state") or ""), target_kind="samsung", target_id=samsung_id, target_name=row["name"])
+    return {"samsung_id": samsung_id, "action": action, "ok": True, "wol": sent_wol, "key": sent_key, **info}
+
+
+def samsung_key(hub: Hub, samsung_id: int, key: str, *, source: str) -> dict[str, Any]:
+    from wakehub.clients.samsung import validate_key
+
+    name = validate_key(key)
+    row, client = samsung_client(hub, samsung_id)
+    try:
+        token = client.send_key(name)
+    except Exception as exc:
+        record_action(hub, source=source, action="samsung_key", ok=False, detail=str(exc), target_kind="samsung", target_id=samsung_id, target_name=row["name"])
+        client.close()
+        raise
+    client.close()
+    store_samsung_token(hub, samsung_id, token)
+    record_action(hub, source=source, action="samsung_key", ok=True, detail=name, target_kind="samsung", target_id=samsung_id, target_name=row["name"])
+    return {"samsung_id": samsung_id, "key": name, "ok": True}
+
+
 def tag_action(hub: Hub, tags: list[str], action: str, *, confirm: bool, source: str) -> dict[str, Any]:
     wanted = canonical_tags(hub, tags)
     if not wanted:
@@ -434,6 +543,14 @@ def tag_action(hub: Hub, tags: list[str], action: str, *, confirm: bool, source:
                 results.append({"kind": "roku", "id": roku["id"], "name": roku["name"], "ok": True, "detail": action})
             except Exception as exc:
                 results.append({"kind": "roku", "id": roku["id"], "name": roku["name"], "ok": False, "detail": str(exc)})
+        for tv in list_samsung(hub):
+            if not has_tags(tv["tags"], wanted):
+                continue
+            try:
+                samsung_power(hub, tv["id"], action, confirm=True, source=source)
+                results.append({"kind": "samsung", "id": tv["id"], "name": tv["name"], "ok": True, "detail": action})
+            except Exception as exc:
+                results.append({"kind": "samsung", "id": tv["id"], "name": tv["name"], "ok": False, "detail": str(exc)})
         from wakehub.endpoints import list_outlet_records
 
         for outlet in list_outlet_records(hub):

@@ -9,6 +9,7 @@ from wakehub.clients.jetkvm import JetKvmClient
 from wakehub.clients.kasa import KasaClient
 from wakehub.clients.shelly import ShellyClient
 from wakehub.clients.roku import RokuClient
+from wakehub.clients.samsung import SamsungClient
 from wakehub.clients.synaccess import SynaccessClient
 from wakehub.clients.ups import PysnmpTransport, UpsClient
 from wakehub.credentials import profile_login
@@ -35,7 +36,9 @@ def test_target(hub: Hub, payload: dict[str, Any]) -> dict[str, Any]:
             return _ups(hub, payload)
         if kind == "roku":
             return _roku(payload)
-        raise WakeHubError("kind must be wol, amt, pdu, plug, jetkvm, ups, or roku")
+        if kind == "samsung":
+            return _samsung(payload)
+        raise WakeHubError("kind must be wol, amt, pdu, plug, jetkvm, ups, roku, or samsung")
     except WakeHubError as exc:
         return {"ok": False, "kind": kind, "sent": False, "message": exc.message}
 
@@ -175,5 +178,22 @@ def _roku(payload: dict[str, Any]) -> dict[str, Any]:
         "kind": "roku",
         "sent": False,
         "message": f"{name} ({model}) is {mode}. Control by mobile apps must be enabled. Some models need network standby to power back on.",
+        "detail": info,
+    }
+
+
+def _samsung(payload: dict[str, Any]) -> dict[str, Any]:
+    client = SamsungClient(validate_host(str(payload.get("host") or "")))
+    try:
+        info = client.device_info()
+    finally:
+        client.close()
+    name = info.get("name") or "Samsung TV"
+    state = info.get("power_state") or "unknown"
+    return {
+        "ok": True,
+        "kind": "samsung",
+        "sent": False,
+        "message": f"{name} is {state}. Enable Power On with Mobile, or network standby, so Wake-on-LAN can turn it on. Pair and press Allow on the TV before sending keys.",
         "detail": info,
     }

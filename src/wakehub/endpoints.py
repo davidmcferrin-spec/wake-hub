@@ -10,6 +10,7 @@ from wakehub.clients.jetkvm import JetKvmClient
 from wakehub.clients.kasa import KasaClient
 from wakehub.clients.shelly import ShellyClient
 from wakehub.clients.roku import RokuClient
+from wakehub.clients.samsung import SamsungClient
 from wakehub.clients.synaccess import SynaccessClient
 from wakehub.clients.ups import PysnmpTransport, UpsClient
 from wakehub.credentials import remember_profile
@@ -27,6 +28,7 @@ TABLES = {
     "plug": "plugs",
     "ups": "ups_cards",
     "roku": "rokus",
+    "samsung": "samsung_tvs",
 }
 
 
@@ -1022,6 +1024,106 @@ def remove_roku(hub: Hub, roku_id: int) -> None:
 def roku_client(hub: Hub, roku_id: int) -> tuple[Any, RokuClient]:
     row = _row(hub, "roku", roku_id)
     return row, RokuClient(row["host"], port=row["port"])
+
+
+def public_samsung(row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "host": row["host"],
+        "mac": row["mac"],
+        "token_set": bool(row["token_enc"]),
+        "device_id": row["device_id"],
+        "tags": _stored_tags(row),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def list_samsung(hub: Hub) -> list[dict[str, Any]]:
+    return [public_samsung(row) for row in hub.query("SELECT * FROM samsung_tvs ORDER BY name COLLATE NOCASE")]
+
+
+def _samsung_mac(value: object) -> str | None:
+    from wakehub.wol import normalize_mac
+
+    if value is None or not str(value).strip():
+        return None
+    return normalize_mac(str(value))
+
+
+def add_samsung(hub: Hub, payload: dict[str, Any]) -> dict[str, Any]:
+    fields = _stamp(
+        {
+            "name": _require_name(payload),
+            "host": _require_host(payload),
+            "mac": _samsung_mac(payload.get("mac")),
+            "device_id": payload.get("device_id"),
+            "tags": "[]",
+        }
+    )
+    assert_available(hub, "samsung", fields["host"], fields["mac"])
+    with hub.transaction():
+        fields["tags"] = json.dumps(canonical_tags(hub, payload.get("tags")))
+        item_id = hub.write(
+            """
+            INSERT INTO samsung_tvs (name, host, mac, token_enc, device_id, tags, created_at, updated_at)
+            VALUES (?, ?, ?, NULL, ?, ?, ?, ?)
+            """,
+            (fields["name"], fields["host"], fields["mac"], fields["device_id"], fields["tags"], fields["created_at"], fields["updated_at"]),
+        )
+    _link(hub, fields["device_id"], {"kind": "samsung", "samsung_id": item_id})
+    bind_identity(hub, "samsung", item_id, fields["host"], fields["mac"])
+    return public_samsung(_row(hub, "samsung", item_id))
+
+
+def update_samsung(hub: Hub, samsung_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    current = _row(hub, "samsung", samsung_id)
+    host = _updated_host(payload, current)
+    mac = _samsung_mac(payload["mac"]) if "mac" in payload else current["mac"]
+    assert_available(hub, "samsung", host, mac, exclude_id=samsung_id)
+    device_id = payload["device_id"] if "device_id" in payload else current["device_id"]
+    hub.write(
+        """
+        UPDATE samsung_tvs SET name=?, host=?, mac=?, device_id=?, updated_at=? WHERE id=?
+        """,
+        (
+            payload.get("name") or current["name"],
+            host,
+            mac,
+            device_id,
+            utcnow(),
+            samsung_id,
+        ),
+    )
+    _apply_tags(hub, "samsung_tvs", samsung_id, payload)
+    bind_identity(hub, "samsung", samsung_id, host, mac)
+    if device_id:
+        _link(hub, int(device_id), {"kind": "samsung", "samsung_id": samsung_id})
+    return public_samsung(_row(hub, "samsung", samsung_id))
+
+
+def remove_samsung(hub: Hub, samsung_id: int) -> None:
+    _row(hub, "samsung", samsung_id)
+    from wakehub.removal import detach
+
+    detach(hub, "samsung", samsung_id)
+    hub.write("DELETE FROM samsung_tvs WHERE id = ?", (samsung_id,))
+
+
+def store_samsung_token(hub: Hub, samsung_id: int, token: str) -> None:
+    if not token:
+        return
+    hub.write(
+        "UPDATE samsung_tvs SET token_enc = ?, updated_at = ? WHERE id = ?",
+        (encrypt(hub.cipher, token), utcnow(), samsung_id),
+    )
+
+
+def samsung_client(hub: Hub, samsung_id: int) -> tuple[Any, SamsungClient]:
+    row = _row(hub, "samsung", samsung_id)
+    token = decrypt(hub.cipher, row["token_enc"]) if row["token_enc"] else ""
+    return row, SamsungClient(row["host"], token=token)
 
 
 def _link(hub: Hub, device_id: int | None, method: dict[str, Any]) -> None:

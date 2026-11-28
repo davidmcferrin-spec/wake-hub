@@ -10,7 +10,7 @@ from wakehub.hub import Hub
 from wakehub.inventory import utcnow
 from wakehub.tags import has_tags, normalize_tags
 
-KINDS = ("device", "pdu", "amt", "jetkvm", "plug", "ups", "roku")
+KINDS = ("device", "pdu", "amt", "jetkvm", "plug", "ups", "roku", "samsung")
 _TABLE = {
     "device": "devices",
     "pdu": "pdus",
@@ -19,6 +19,7 @@ _TABLE = {
     "plug": "plugs",
     "ups": "ups_cards",
     "roku": "rokus",
+    "samsung": "samsung_tvs",
 }
 _METHOD_ID = {
     "pdu": "pdu_id",
@@ -27,8 +28,9 @@ _METHOD_ID = {
     "plug": "plug_id",
     "ups": "ups_id",
     "roku": "roku_id",
+    "samsung": "samsung_id",
 }
-_HARDWARE_TABLES = ("amt_endpoints", "jetkvm_endpoints", "plugs", "ups_cards", "rokus")
+_HARDWARE_TABLES = ("amt_endpoints", "jetkvm_endpoints", "plugs", "ups_cards", "rokus", "samsung_tvs")
 
 
 def detach(hub: Hub, kind: str, item_id: int) -> list[str]:
@@ -68,7 +70,7 @@ def _resolve(hub: Hub, targets: list[dict[str, Any]], tags: list[str]) -> list[d
     for item in targets:
         kind = str(item.get("kind") or "")
         if kind not in _TABLE:
-            raise WakeHubError("bulk remove kind must be device, pdu, amt, jetkvm, plug, ups, or roku")
+            raise WakeHubError("bulk remove kind must be device, pdu, amt, jetkvm, plug, ups, roku, or samsung")
         if item.get("id") is None:
             raise WakeHubError("bulk remove target needs an id")
         row = hub.query_one(f"SELECT id, name FROM {_TABLE[kind]} WHERE id = ?", (int(item["id"]),))
@@ -125,7 +127,7 @@ def _delete(hub: Hub, kind: str, item_id: int) -> None:
 
         remove_device(hub, item_id)
         return
-    from wakehub.endpoints import remove_amt, remove_jetkvm, remove_pdu, remove_plug, remove_roku, remove_ups
+    from wakehub.endpoints import remove_amt, remove_jetkvm, remove_pdu, remove_plug, remove_roku, remove_samsung, remove_ups
 
     {
         "pdu": remove_pdu,
@@ -134,4 +136,5 @@ def _delete(hub: Hub, kind: str, item_id: int) -> None:
         "plug": remove_plug,
         "ups": remove_ups,
         "roku": remove_roku,
+        "samsung": remove_samsung,
     }[kind](hub, item_id)

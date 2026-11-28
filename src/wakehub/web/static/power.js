@@ -1,6 +1,6 @@
 state.scans = [];
 state.scan = null;
-state.power = { pdus: [], amts: [], jetkvms: [], plugs: [], ups: [], rokus: [] };
+state.power = { pdus: [], amts: [], jetkvms: [], plugs: [], ups: [], rokus: [], samsung: [] };
 
 async function refreshScans() {
   state.scans = await api("GET", "/api/v1/scans");
@@ -31,6 +31,9 @@ async function refreshPower() {
   const rokus = await api("GET", "/api/v1/rokus");
   if (load !== powerLoad) return;
   state.power.rokus = rokus;
+  const samsung = await api("GET", "/api/v1/samsung");
+  if (load !== powerLoad) return;
+  state.power.samsung = samsung;
   const profiles = await api("GET", "/api/v1/credential-profiles");
   if (load !== powerLoad) return;
   state.power.profiles = profiles;
@@ -57,12 +60,13 @@ window.findHardware = function (kind, id) {
     plug: state.power.plugs,
     ups: state.power.ups,
     roku: state.power.rokus,
+    samsung: state.power.samsung,
   };
   return (lists[kind] || []).find((item) => item.id === Number(id)) || null;
 };
 
 window.hardwareKindLabel = function (kind) {
-  return { pdu: "PDU", amt: "AMT", jetkvm: "JetKVM", plug: "Plug", ups: "UPS", roku: "Roku" }[kind] || "Hardware";
+  return { pdu: "PDU", amt: "AMT", jetkvm: "JetKVM", plug: "Plug", ups: "UPS", roku: "Roku", samsung: "Samsung TV" }[kind] || "Hardware";
 };
 
 function hardwareFields(kind, record) {
@@ -115,6 +119,14 @@ function hardwareFields(kind, record) {
     const help = editing ? "" : `<button type="button" class="ghost icon-button" id="roku-help" aria-expanded="false" aria-controls="roku-help-text">Info</button><p id="roku-help-text" class="sub hidden">Control by mobile apps must be enabled on the TV. Some models need network standby turned on to power back on.</p>`;
     return `${name}${hostPort}${help}${linked}${tagsField}`;
   }
+  if (kind === "samsung") {
+    const hostMac = `<div class="pair"><label>Host<input name="host" required value="${shown("host")}"></label><label>MAC<input name="mac" value="${shown("mac")}" placeholder="AA:BB:CC:DD:EE:FF"></label></div>`;
+    const help = `<p class="sub">Power on sends Wake-on-LAN. Enable Power On with Mobile, or network standby, on the TV. Pair shows Allow on the TV; press Allow so later keys can connect.</p>`;
+    const pair = editing
+      ? `<button type="button" data-cap="samsung_pair" data-fields="" data-id="${current.id}">Pair</button>`
+      : "";
+    return `${name}${hostMac}${help}${pair}${linked}${tagsField}`;
+  }
   if (kind === "amt") return `${name}${hostPort}${tls}${login}<div class="pair">${linked}${saved}</div>${tagsField}`;
   if (kind === "jetkvm") {
     const extension = choice("extension", [["", "Not set"], ["atx-power", "ATX"], ["dc-power", "DC"]], current.extension || "");
@@ -146,11 +158,12 @@ const HARDWARE_FIELDS = {
   plug: "credential_profile_id,device_id,host,insecure_tls,kind,name,password,port,protocol,switch_id,tags,username",
   ups: "community,credential_profile_id,device_id,host,name,port,snmp_version,tags,v3_auth,v3_auth_proto,v3_priv,v3_priv_proto,v3_user",
   roku: "device_id,host,name,port,tags",
+  samsung: "device_id,host,mac,name,tags",
 };
 
 window.hardwareEditor = function (kind, record) {
-  const cap = { pdu: "update_pdu", amt: "update_amt", jetkvm: "update_jetkvm", plug: "update_plug", ups: "update_ups", roku: "update_roku" }[kind];
-  const path = { pdu: "pdus", amt: "amt", jetkvm: "jetkvm", plug: "plugs", ups: "ups", roku: "rokus" }[kind];
+  const cap = { pdu: "update_pdu", amt: "update_amt", jetkvm: "update_jetkvm", plug: "update_plug", ups: "update_ups", roku: "update_roku", samsung: "update_samsung" }[kind];
+  const path = { pdu: "pdus", amt: "amt", jetkvm: "jetkvm", plug: "plugs", ups: "ups", roku: "rokus", samsung: "samsung" }[kind];
   const reread = kind === "pdu"
     ? `<button type="button" data-cap="refresh_pdu_outlet_names" data-fields="" data-id="${record.id}">Re-read from device</button><button type="button" data-cap="pdu_name_diagnostics" data-fields="" data-id="${record.id}">Download PDU diagnostics</button>`
     : "";
@@ -158,7 +171,7 @@ window.hardwareEditor = function (kind, record) {
     ${hardwareFields(kind, record)}
     <div class="row-actions">
       <button type="button" data-save="1" data-cap="${cap}" data-fields="${HARDWARE_FIELDS[kind]}" data-id="${record.id}" data-path="${path}">Save</button>
-      <button type="button" class="danger delete" data-cap="${{ pdu: "remove_pdu", amt: "remove_amt", jetkvm: "remove_jetkvm", plug: "remove_plug", ups: "remove_ups", roku: "remove_roku" }[kind]}" data-fields="" data-id="${record.id}">Delete ${escapeHtml(record.name)}</button>
+      <button type="button" class="danger delete" data-cap="${{ pdu: "remove_pdu", amt: "remove_amt", jetkvm: "remove_jetkvm", plug: "remove_plug", ups: "remove_ups", roku: "remove_roku", samsung: "remove_samsung" }[kind]}" data-fields="" data-id="${record.id}">Delete ${escapeHtml(record.name)}</button>
       ${reread}
     </div>
   </form>`;
@@ -550,6 +563,33 @@ window.hardwareControls = function (kind, item, full) {
         <button type="button" class="ghost" data-cap="roku_status" data-fields="" data-id="${id}">Status</button>
       </div>`;
   }
+  if (kind === "samsung") {
+    const key = (code, label) => `<button type="button" data-cap="samsung_key" data-fields="key" data-id="${id}" data-key="${code}">${label}</button>`;
+    const remote = full ? `
+        ${key("KEY_CHUP", "Ch +")}
+        ${key("KEY_CHDOWN", "Ch -")}
+        ${key("KEY_HOME", "Home")}
+        ${key("KEY_RETURN", "Back")}
+        ${key("KEY_UP", "Up")}
+        ${key("KEY_DOWN", "Down")}
+        ${key("KEY_LEFT", "Left")}
+        ${key("KEY_RIGHT", "Right")}
+        ${key("KEY_ENTER", "Enter")}
+        ${key("KEY_SOURCE", "Source")}
+        <label class="sub">Key <input class="samsung-key" aria-label="Key name" placeholder="KEY_HDMI"></label>
+        <button type="button" data-cap="samsung_key" data-fields="key" data-id="${id}">Send key</button>` : "";
+    return `
+      ${statusPill(`samsung-${id}`, "Checking")}
+      <div class="row-actions">
+        <button type="button" class="primary" data-cap="samsung_power" data-fields="action,confirm" data-id="${id}" data-action="on">On</button>
+        <button type="button" class="danger" data-cap="samsung_power" data-fields="action,confirm" data-id="${id}" data-action="off">Off</button>
+        ${key("KEY_VOLUP", "Vol +")}
+        ${key("KEY_VOLDOWN", "Vol -")}
+        ${key("KEY_MUTE", "Mute")}
+        <button type="button" class="ghost" data-cap="samsung_status" data-fields="" data-id="${id}">Status</button>
+        ${remote}
+      </div>`;
+  }
   return "";
 };
 
@@ -584,7 +624,7 @@ window.loadOperateStatus = async function () {
   await Promise.all(nodes.map(async (node) => {
     const [kind, id] = String(node.dataset.liveStatus).split("-");
     if (kind === "amt" || kind === "pdu") return;
-    const path = { roku: "rokus", plug: "plugs", ups: "ups", jetkvm: "jetkvm" }[kind];
+    const path = { roku: "rokus", plug: "plugs", ups: "ups", jetkvm: "jetkvm", samsung: "samsung" }[kind];
     if (!path) return;
     try {
       const data = await api("GET", `/api/v1/${path}/${id}/status`);
@@ -592,6 +632,8 @@ window.loadOperateStatus = async function () {
       if (kind === "roku") {
         const mode = data.power_mode || "";
         label = mode === "PowerOn" ? "On" : mode === "DisplayOff" || mode === "Ready" ? "Standby" : mode === "Suspend" || mode === "Headless" ? "Off" : "Unreachable";
+      } else if (kind === "samsung") {
+        label = data.power_state === "On" ? "On" : data.power_state === "Standby" ? "Standby" : "Off";
       } else if (kind === "plug") label = data.on ? "On" : "Off";
       paintLive(node, label);
       delete node.dataset.amtFresh;
@@ -698,6 +740,16 @@ function renderPower() {
       <button type="button" class="ghost" data-cap="update_roku" data-fields="device_id,host,name,port,tags" data-id="${item.id}">Edit</button>
       <button type="button" class="danger delete" data-cap="remove_roku" data-fields="" data-id="${item.id}">Delete</button>`,
   })).join("");
+  const samsungCards = (state.power.samsung || []).map((item) => window.recordCard({
+    kind: "samsung",
+    id: item.id,
+    name: item.name,
+    meta: item.mac ? `${item.host} · ${item.mac}` : item.host,
+    body: tagChips(item.tags),
+    more: `
+      <button type="button" class="ghost" data-cap="update_samsung" data-fields="device_id,host,mac,name,tags" data-id="${item.id}">Edit</button>
+      <button type="button" class="danger delete" data-cap="remove_samsung" data-fields="" data-id="${item.id}">Delete</button>`,
+  })).join("");
   const counts = {
     pdu: state.power.pdus.length,
     amt: state.power.amts.length,
@@ -706,6 +758,7 @@ function renderPower() {
     kasa: kasaPlugs.length,
     ups: state.power.ups.length,
     roku: (state.power.rokus || []).length,
+    samsung: (state.power.samsung || []).length,
   };
   const typeList = [
     ["pdu", "PDU"],
@@ -715,6 +768,7 @@ function renderPower() {
     ["kasa", "Kasa"],
     ["ups", "UPS"],
     ["roku", "Roku"],
+    ["samsung", "Samsung"],
   ];
   const allowed = ["all", ...typeList.map((item) => item[0])];
   let tab = state.hardwareTab || "all";
@@ -830,6 +884,19 @@ function renderPower() {
         </div>
       </form>
       <div class="grid">${rokuCards}</div>
+    </section>
+    <section data-cap="list_samsung" data-fields="" id="hw-panel-samsung" role="tabpanel" aria-labelledby="hw-tab-samsung" class="${showType("samsung") ? "" : "hidden"}">
+      <h2>Samsung TV</h2>
+      <p class="lede">A Samsung TV on your network. Power on uses Wake-on-LAN, so enable Power On with Mobile or network standby. Pair and press Allow on the TV before sending keys.</p>
+      <button type="button" class="ghost" data-add-form="samsung-form">Add Samsung TV</button>
+      <form id="samsung-form" class="editor hardware-form hidden">
+        ${hardwareFields("samsung", null)}
+        <div class="row-actions">
+          <button type="button" class="ghost" data-cap="test_target" data-fields="broadcast,community,confirm,host,insecure_tls,kind,mac,password,plug_kind,port,snmp_version,use_tls,username" data-kind="samsung">Test</button>
+          <button type="submit" data-cap="add_samsung" data-fields="device_id,host,mac,name,tags">Add Samsung TV</button>
+        </div>
+      </form>
+      <div class="grid">${samsungCards}</div>
     </section>`;
   wireHardwareTabs();
 }
@@ -892,6 +959,7 @@ function hardwareName(kind, id, fallback) {
     plug: state.power && state.power.plugs,
     ups: state.power && state.power.ups,
     roku: state.power && state.power.rokus,
+    samsung: state.power && state.power.samsung,
   }[kind] || [];
   const found = rows.find((row) => Number(row.id) === Number(id));
   return found && found.name ? found.name : fallback;
@@ -944,7 +1012,7 @@ function jetVerb(action) {
 window.handlePowerCap = async function handlePowerCap(button) {
   const cap = button.dataset.cap;
   const id = Number(button.dataset.id);
-  const known = ["scan_results", "add_from_scan", "delete_scan", "clear_scans", "rescan", "list_pdu_outlets", "set_pdu_outlet", "update_pdu_outlet", "refresh_pdu_outlet_names", "pdu_name_diagnostics", "update_pdu", "remove_pdu", "amt_power_state", "amt_power", "update_amt", "remove_amt", "jetkvm_status", "jetkvm_power", "update_jetkvm", "remove_jetkvm", "plug_status", "plug_power", "update_plug", "remove_plug", "ups_status", "ups_action", "update_ups", "remove_ups", "roku_status", "roku_power", "update_roku", "remove_roku", "list_metrics"];
+  const known = ["scan_results", "add_from_scan", "delete_scan", "clear_scans", "rescan", "list_pdu_outlets", "set_pdu_outlet", "update_pdu_outlet", "refresh_pdu_outlet_names", "pdu_name_diagnostics", "update_pdu", "remove_pdu", "amt_power_state", "amt_power", "update_amt", "remove_amt", "jetkvm_status", "jetkvm_power", "update_jetkvm", "remove_jetkvm", "plug_status", "plug_power", "update_plug", "remove_plug", "ups_status", "ups_action", "update_ups", "remove_ups", "roku_status", "roku_power", "update_roku", "remove_roku", "samsung_status", "samsung_power", "samsung_pair", "samsung_key", "update_samsung", "remove_samsung", "list_metrics"];
   if (!known.includes(cap)) return false;
   try {
     if (cap === "scan_results") {
@@ -1016,8 +1084,8 @@ window.handlePowerCap = async function handlePowerCap(button) {
       if (state.pduQuietUntil) delete state.pduQuietUntil[button.dataset.pdu];
       if (window.pollStatus) window.pollStatus(true);
       return true;
-    } else if (cap === "remove_pdu" || cap === "remove_amt" || cap === "remove_jetkvm" || cap === "remove_plug" || cap === "remove_ups" || cap === "remove_roku") {
-      const kind = { remove_pdu: "pdu", remove_amt: "amt", remove_jetkvm: "jetkvm", remove_plug: "plug", remove_ups: "ups", remove_roku: "roku" }[cap];
+    } else if (cap === "remove_pdu" || cap === "remove_amt" || cap === "remove_jetkvm" || cap === "remove_plug" || cap === "remove_ups" || cap === "remove_roku" || cap === "remove_samsung") {
+      const kind = { remove_pdu: "pdu", remove_amt: "amt", remove_jetkvm: "jetkvm", remove_plug: "plug", remove_ups: "ups", remove_roku: "roku", remove_samsung: "samsung" }[cap];
       await window.confirmDelete([{ kind, id }], []);
       return true;
     } else if (cap === "amt_power_state") {
@@ -1093,6 +1161,42 @@ window.handlePowerCap = async function handlePowerCap(button) {
       if (destructive && !window.confirm(action === "toggle" ? `Power can turn ${rokuName} off. Confirm?` : `Turn off ${rokuName}?`)) return true;
       const data = await api("POST", `/api/v1/rokus/${id}/power`, { action, confirm: destructive });
       showBanner(`${data.name || "Roku"} is ${data.power_mode || action}`);
+    } else if (cap === "samsung_status") {
+      const data = await api("GET", `/api/v1/samsung/${id}/status`);
+      const label = data.power_state === "On" ? "On" : data.power_state === "Standby" ? "Standby" : "Off";
+      const pill = document.querySelector(`[data-live-status="samsung-${id}"]`);
+      if (pill) {
+        paintLive(pill, label);
+        markFresh(pill);
+      }
+      showBanner(`${data.name || "Samsung TV"} is ${label}`);
+    } else if (cap === "samsung_power") {
+      const action = button.dataset.action;
+      const tvName = hardwareName("samsung", id, "Samsung TV");
+      if (action === "off" && !window.confirm(`Turn off ${tvName}?`)) return true;
+      const data = await api("POST", `/api/v1/samsung/${id}/power`, { action, confirm: action === "off" });
+      const pill = document.querySelector(`[data-live-status="samsung-${id}"]`);
+      if (pill && data.power_state) {
+        paintLive(pill, data.power_state);
+        markFresh(pill);
+      }
+      showBanner(data.power_state ? `${tvName} is ${data.power_state}` : `${tvName} ${action}`);
+    } else if (cap === "samsung_pair") {
+      showBanner("Press Allow on the TV.");
+      await api("POST", `/api/v1/samsung/${id}/pair`);
+      showBanner("Paired. The token is stored.");
+    } else if (cap === "samsung_key") {
+      let key = button.dataset.key || "";
+      if (!key) {
+        const field = button.parentElement && button.parentElement.querySelector(".samsung-key");
+        key = field ? field.value.trim() : "";
+      }
+      if (!key) {
+        showBanner("Enter a key name such as KEY_HDMI.", true);
+        return true;
+      }
+      await api("POST", `/api/v1/samsung/${id}/key`, { key });
+      showBanner(`Sent ${key}`);
     } else if (cap === "ups_action") {
       const action = button.dataset.action;
       if (!window.confirm(`This can drop every load on ${hardwareName("ups", id, "the UPS")}. Confirm ${action}?`)) return true;
@@ -1156,7 +1260,7 @@ document.body.addEventListener("submit", async (event) => {
     return;
   }
   const form = event.target;
-  if (!form || !["pdu-form", "amt-form", "jet-form", "plug-form", "ups-form", "roku-form", "scan-form", "profile-form"].includes(form.id)) return;
+  if (!form || !["pdu-form", "amt-form", "jet-form", "plug-form", "ups-form", "roku-form", "samsung-form", "scan-form", "profile-form"].includes(form.id)) return;
   const data = Object.fromEntries(new FormData(form).entries());
   try {
     if (form.id === "scan-form") {
@@ -1177,6 +1281,8 @@ document.body.addEventListener("submit", async (event) => {
       await api("POST", "/api/v1/ups", payloadFrom(form));
     } else if (form.id === "roku-form") {
       await api("POST", "/api/v1/rokus", payloadFrom(form));
+    } else if (form.id === "samsung-form") {
+      await api("POST", "/api/v1/samsung", payloadFrom(form));
     }
     if (form.id !== "scan-form") {
       await refreshPower();
@@ -1263,6 +1369,14 @@ window.CONTROL_HANDLERS = {
   remove_roku(el) { return window.handlePowerCap(el); },
   roku_status(el) { return window.handlePowerCap(el); },
   roku_power(el) { return window.handlePowerCap(el); },
+  list_samsung() { return show("power"); },
+  add_samsung() { return show("power"); },
+  update_samsung(el) { return window.handlePowerCap(el); },
+  remove_samsung(el) { return window.handlePowerCap(el); },
+  samsung_status(el) { return window.handlePowerCap(el); },
+  samsung_power(el) { return window.handlePowerCap(el); },
+  samsung_pair(el) { return window.handlePowerCap(el); },
+  samsung_key(el) { return window.handlePowerCap(el); },
   list_tags() {},
   tag_action(el) { return window.runTagAction(el); },
   list_salvos() { return refreshDevices().then(() => { if (state.page === "salvos") render(); }); },

@@ -27,13 +27,13 @@ from wakehub.wol import (
 log = logging.getLogger("wakehub.actions")
 
 WAKE_STRATEGIES = {"wol_only", "power_then_wol"}
-POWER_METHODS = {"auto", "wol", "pdu", "amt", "jetkvm", "plug", "ups", "roku"}
+POWER_METHODS = {"auto", "wol", "pdu", "amt", "jetkvm", "plug", "ups", "roku", "samsung"}
 
 
 def _power_method(value: object) -> str:
     text = str(value or "auto")
     if text not in POWER_METHODS:
-        raise WakeHubError("power_method must be auto, wol, pdu, amt, jetkvm, plug, ups, or roku")
+        raise WakeHubError("power_method must be auto, wol, pdu, amt, jetkvm, plug, ups, roku, or samsung")
     return text
 REACH_MODES = {"icmp", "tcp"}
 
@@ -70,6 +70,8 @@ def normalize_methods(methods: list[dict[str, Any]] | None) -> list[dict[str, An
             cleaned.append({"kind": "ups", "ups_id": int(item["ups_id"])})
         elif kind == "roku":
             cleaned.append({"kind": "roku", "roku_id": int(item["roku_id"])})
+        elif kind == "samsung":
+            cleaned.append({"kind": "samsung", "samsung_id": int(item["samsung_id"])})
         else:
             raise WakeHubError(f"unknown power method {kind}")
     return cleaned
@@ -253,13 +255,14 @@ _METHOD_SPECS = {
     "pdu": ("", "pdu_id", "add_pdu", "update_pdu"),
     "ups": ("ups_cards", "ups_id", "add_ups", "update_ups"),
     "roku": ("rokus", "roku_id", "add_roku", "update_roku"),
+    "samsung": ("samsung_tvs", "samsung_id", "add_samsung", "update_samsung"),
 }
 
 
 def _method_payload(item: dict[str, Any], kind: str, device_name: str, *, creating: bool) -> dict[str, Any]:
     payload: dict[str, Any] = {}
     if creating:
-        label = {"amt": "AMT", "jetkvm": "JetKVM", "plug": "plug", "pdu": "PDU", "ups": "UPS", "roku": "Roku"}.get(kind, kind)
+        label = {"amt": "AMT", "jetkvm": "JetKVM", "plug": "plug", "pdu": "PDU", "ups": "UPS", "roku": "Roku", "samsung": "Samsung TV"}.get(kind, kind)
         payload["name"] = str(item.get("name") or f"{device_name} {label}").strip()[:80]
         payload["host"] = item.get("host")
     elif str(item.get("host") or "").strip():
@@ -284,6 +287,8 @@ def _method_payload(item: dict[str, Any], kind: str, device_name: str, *, creati
     if kind == "plug" and creating:
         payload["kind"] = item.get("kind") or "shelly"
         payload["protocol"] = item.get("protocol") or "auto"
+    if kind == "samsung" and str(item.get("mac") or "").strip():
+        payload["mac"] = str(item["mac"]).strip()
     return payload
 
 
@@ -319,6 +324,10 @@ def sync_device_methods(
         if creating and not str(item.get("host") or "").strip():
             raise WakeHubError(f"a new {kind} method needs a host")
         payload = _method_payload(item, str(kind), device_name, creating=creating)
+        if creating and kind == "samsung" and not payload.get("mac"):
+            device = hub.query_one("SELECT mac FROM devices WHERE id = ?", (device_id,))
+            if device and device["mac"]:
+                payload["mac"] = device["mac"]
         if record_id:
             record_id = int(record_id)
             if payload:

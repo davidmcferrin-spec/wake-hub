@@ -199,11 +199,11 @@ function searchValue() {
 }
 
 function methodName(kind) {
-  return { wol: "Wake-on-LAN", amt: "AMT", pdu: "PDU outlet", plug: "plug", jetkvm: "JetKVM", ups: "UPS", roku: "Roku" }[kind] || kind;
+  return { wol: "Wake-on-LAN", amt: "AMT", pdu: "PDU outlet", plug: "plug", jetkvm: "JetKVM", ups: "UPS", roku: "Roku", samsung: "Samsung TV" }[kind] || kind;
 }
 
 function methodShort(kind) {
-  return { wol: "WOL", amt: "AMT", pdu: "PDU", plug: "plug", jetkvm: "JetKVM", ups: "UPS", roku: "Roku" }[kind] || methodName(kind);
+  return { wol: "WOL", amt: "AMT", pdu: "PDU", plug: "plug", jetkvm: "JetKVM", ups: "UPS", roku: "Roku", samsung: "Samsung" }[kind] || methodName(kind);
 }
 
 function effectNote(kind, action) {
@@ -224,8 +224,8 @@ function activeKind(device, action) {
 }
 
 const ACTION_KINDS = {
-  on: ["wol", "plug", "pdu", "amt", "ups", "jetkvm", "roku"],
-  off: ["plug", "pdu", "amt", "ups", "jetkvm", "roku"],
+  on: ["wol", "plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung"],
+  off: ["plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung"],
   reboot: ["amt", "plug", "pdu", "ups", "jetkvm"],
   cycle: ["plug", "pdu", "amt", "ups", "jetkvm"],
   shutdown: ["amt", "ups", "jetkvm"],
@@ -340,7 +340,7 @@ function deviceCard(device) {
 
 function hardwareChoices(kind, selected) {
   const power = state.power || {};
-  const rows = { amt: power.amts, jetkvm: power.jetkvms, plug: power.plugs, pdu: power.pdus, ups: power.ups, roku: power.rokus }[kind] || [];
+  const rows = { amt: power.amts, jetkvm: power.jetkvms, plug: power.plugs, pdu: power.pdus, ups: power.ups, roku: power.rokus, samsung: power.samsung }[kind] || [];
   const options = rows.map((row) => `<option value="${row.id}" ${Number(selected) === Number(row.id) ? "selected" : ""}>${escapeHtml(row.name)}</option>`).join("");
   return `<select class="method-target" aria-label="${escapeHtml(methodName(kind))}"><option value="">New</option>${options}</select>`;
 }
@@ -359,14 +359,20 @@ function methodSummary(kind, record, method) {
   return `${methodName(kind)}: ${record.host}${port}${tls}${outlet}`;
 }
 
+function deviceMac() {
+  const field = document.querySelector("#device-form [name=mac]");
+  return field ? field.value.trim() : "";
+}
+
 function methodRow(method, open) {
   const kind = method.kind || "wol";
-  const ref = method.amt_id || method.jetkvm_id || method.plug_id || method.pdu_id || method.ups_id || method.roku_id || "";
+  const ref = method.amt_id || method.jetkvm_id || method.plug_id || method.pdu_id || method.ups_id || method.roku_id || method.samsung_id || "";
   const record = findMethodRecord(kind, ref);
   const login = (state.power && state.power.profiles || []).map((item) => `<option value="${item.id}" ${record && Number(record.credential_profile_id) === Number(item.id) ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("");
   const fields = kind === "wol" ? `<p class="sub">Uses this device's MAC address and broadcast.</p>` : `
     <label>Record ${hardwareChoices(kind, ref)}</label>
     <label>Host <input name="method_host" value="${escapeHtml(record && record.host || "")}"></label>
+    ${kind === "samsung" ? `<label>MAC <input name="method_mac" value="${escapeHtml((record && record.mac) || deviceMac() || "")}" placeholder="AA:BB:CC:DD:EE:FF"></label>` : ""}
     <label>Port <input name="method_port" type="number" value="${escapeHtml(record && record.port || "")}"></label>
     <label class="check"><input type="checkbox" name="method_tls" ${record && record.use_tls ? "checked" : ""}> TLS</label>
     <label>Username <input name="method_username" value="${escapeHtml(record && record.username || "")}"></label>
@@ -387,7 +393,7 @@ function methodRow(method, open) {
 
 function findMethodRecord(kind, id) {
   const power = state.power || {};
-  const rows = { amt: power.amts, jetkvm: power.jetkvms, plug: power.plugs, pdu: power.pdus, ups: power.ups, roku: power.rokus }[kind] || [];
+  const rows = { amt: power.amts, jetkvm: power.jetkvms, plug: power.plugs, pdu: power.pdus, ups: power.ups, roku: power.rokus, samsung: power.samsung }[kind] || [];
   return rows.find((row) => Number(row.id) === Number(id)) || null;
 }
 
@@ -453,6 +459,7 @@ function editorHtml() {
                 <option value="pdu">PDU outlet</option>
                 <option value="ups">UPS</option>
                 <option value="roku">Roku</option>
+                <option value="samsung">Samsung TV</option>
                 <option value="wol">Wake-on-LAN</option>
               </select>
             </label>
@@ -487,7 +494,7 @@ function editorHtml() {
 }
 
 function linkedHardware(kind, item) {
-  const key = { amt: "amt_id", jetkvm: "jetkvm_id", plug: "plug_id", roku: "roku_id" }[kind];
+  const key = { amt: "amt_id", jetkvm: "jetkvm_id", plug: "plug_id", roku: "roku_id", samsung: "samsung_id" }[kind];
   if (!key) return false;
   const mentioned = (state.devices || []).some((device) => (device.methods || []).some((method) => method.kind === kind && Number(method[key]) === Number(item.id)));
   return mentioned || Boolean(item.device_id);
@@ -502,6 +509,7 @@ function hardwareInventory() {
     ...(power.plugs || []).filter((item) => !linkedHardware("plug", item)).map((item) => ({ kind: "plug", label: "Plug", item })),
     ...(power.ups || []).map((item) => ({ kind: "ups", label: "UPS", item })),
     ...(power.rokus || []).filter((item) => !linkedHardware("roku", item)).map((item) => ({ kind: "roku", label: "Roku", item })),
+    ...(power.samsung || []).filter((item) => !linkedHardware("samsung", item)).map((item) => ({ kind: "samsung", label: "Samsung TV", item })),
   ];
 }
 
@@ -518,6 +526,7 @@ function removeCap(kind) {
     plug: "remove_plug",
     ups: "remove_ups",
     roku: "remove_roku",
+    samsung: "remove_samsung",
   }[kind] || "remove_device";
 }
 
@@ -881,13 +890,12 @@ function renderDevices() {
   }
   const kind = state.kindFilter || "all";
   $("view").innerHTML = `
-    <div class="toolbar">
+    <div class="toolbar device-toolbar">
       <form id="filter-form" class="search-line">
         <input id="device-search" name="q" data-cap="list_tags" data-fields="" placeholder="Search or #Office" aria-label="Search" value="${escapeHtml(searchValue())}" autocomplete="off">
         <button type="submit" class="sr-only" tabindex="-1" aria-hidden="true" data-cap="list_devices" data-fields="q,tag,tags">Search</button>
       </form>
-      <div id="tag-suggest" class="row-actions"></div>
-      <label>Type
+      <label class="type-filter">Type
         <select id="kind-filter" aria-label="Type">
           <option value="all">All</option>
           <option value="device">Computers</option>
@@ -897,9 +905,11 @@ function renderDevices() {
           <option value="plug">Plug</option>
           <option value="ups">UPS</option>
           <option value="roku">Roku</option>
+          <option value="samsung">Samsung</option>
         </select>
       </label>
     </div>
+    <div id="tag-suggest" class="row-actions"></div>
     <div id="bulk-bar" class="bulk-bar hidden" role="region" aria-label="Actions for the current selection">
       <span id="bulk-label"></span>
       <button type="button" class="ghost" data-cap="tag_action" data-fields="action,confirm,tags" data-action="wake">Wake</button>
@@ -1443,13 +1453,15 @@ function readMethods(form) {
   return rows.map((row) => {
     const kind = row.dataset.kind;
     if (kind === "wol") return { kind: "wol" };
-    const key = { amt: "amt_id", jetkvm: "jetkvm_id", plug: "plug_id", pdu: "pdu_id", ups: "ups_id", roku: "roku_id" }[kind];
+    const key = { amt: "amt_id", jetkvm: "jetkvm_id", plug: "plug_id", pdu: "pdu_id", ups: "ups_id", roku: "roku_id", samsung: "samsung_id" }[kind];
     const select = row.querySelector(".method-target");
     const id = Number((select && select.value) || (!select && row.dataset.ref) || 0);
     const method = { kind };
     if (key && id) method[key] = id;
     const host = row.querySelector("[name=method_host]");
     if (host) method.host = host.value.trim();
+    const mac = row.querySelector("[name=method_mac]");
+    if (mac && mac.value.trim()) method.mac = mac.value.trim();
     const port = row.querySelector("[name=method_port]");
     if (port && String(port.value).trim()) method.port = Number(port.value);
     const tls = row.querySelector("[name=method_tls]");
@@ -1854,6 +1866,8 @@ document.body.addEventListener("change", (event) => {
     const record = findMethodRecord(row.dataset.kind, methodPick.value);
     const host = row.querySelector("[name=method_host]");
     if (host) host.value = (record && record.host) || "";
+    const mac = row.querySelector("[name=method_mac]");
+    if (mac) mac.value = (record && record.mac) || deviceMac();
     const port = row.querySelector("[name=method_port]");
     if (port) port.value = (record && record.port) || "";
     const tls = row.querySelector("[name=method_tls]");
@@ -1888,6 +1902,12 @@ window.addEventListener("resize", () => {
 window.addEventListener("scroll", () => {
   if (menuScrollArmed) closeMenus();
 }, true);
+window.addEventListener("wheel", (event) => {
+  if (!menuScrollArmed) return;
+  const menu = document.querySelector(".more .menu:not(.hidden)");
+  if (menu && menu.contains(event.target) && menu.scrollHeight > menu.clientHeight + 1) return;
+  closeMenus();
+}, { capture: true, passive: true });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   const menu = document.querySelector(".more .menu:not(.hidden)");
@@ -2017,7 +2037,7 @@ document.body.addEventListener("click", (event) => {
     const actions = list.querySelector(":scope > .row-actions");
     if ((kind === "amt" || kind === "jetkvm") && wol) list.insertBefore(node, wol);
     else if (kind === "wol") {
-      const after = rows.find((row) => ["plug", "pdu", "ups", "roku"].includes(row.dataset.kind));
+      const after = rows.find((row) => ["plug", "pdu", "ups", "roku", "samsung"].includes(row.dataset.kind));
       if (after) list.insertBefore(node, after);
       else if (actions) list.insertBefore(node, actions);
       else list.append(node);

@@ -61,15 +61,16 @@ def test_devices_toolbar_and_hardware_tabs(live_server, hub):
             """() => {
               const search = document.querySelector("#device-search");
               const kind = document.querySelector("#kind-filter");
-              if (!search || !kind) return false;
-              const shown = getComputedStyle(kind).display !== "none" && getComputedStyle(kind).visibility !== "hidden";
+              const bar = search && search.closest(".device-toolbar");
+              if (!search || !kind || !bar) return false;
               const a = search.getBoundingClientRect();
               const b = kind.getBoundingClientRect();
-              if (!shown || a.width < 1 || b.width < 1) return false;
-              const mark = [Math.round(a.y), Math.round(b.y), Math.round(a.width), Math.round(b.width)].join(",");
-              const previous = search.getAttribute("data-settled");
-              search.setAttribute("data-settled", mark);
-              return previous === mark && Math.abs(a.y - b.y) < 8;
+              const row = bar.getBoundingClientRect();
+              if (a.width < 80 || b.width < 40) return false;
+              const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+              const sameRow = overlap > Math.min(a.height, b.height) * 0.5;
+              const inside = a.left >= row.left - 1 && b.right <= row.right + 1 && b.left > a.right;
+              return sameRow && inside;
             }"""
         )
 

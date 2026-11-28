@@ -12,12 +12,14 @@ from wakehub.endpoints import (
     add_pdu,
     add_plug,
     add_roku,
+    add_samsung,
     add_ups,
     list_amt,
     list_jetkvm,
     list_pdus,
     list_plugs,
     list_rokus,
+    list_samsung,
     list_ups,
     public_jetkvm,
     remove_amt,
@@ -27,12 +29,14 @@ from wakehub.endpoints import (
     remove_pdu,
     remove_plug,
     remove_roku,
+    remove_samsung,
     remove_ups,
     update_amt,
     update_jetkvm,
     update_pdu,
     update_plug,
     update_roku,
+    update_samsung,
     update_ups,
 )
 from wakehub.hub import get_hub
@@ -47,6 +51,10 @@ from wakehub.power import (
     plug_status,
     roku_power,
     roku_status,
+    samsung_key,
+    samsung_pair,
+    samsung_power,
+    samsung_status,
     set_pdu_outlet,
     tag_action,
     ups_action,
@@ -254,6 +262,31 @@ class RokuPatch(BaseModel):
 class RokuPowerIn(BaseModel):
     action: str
     confirm: bool = False
+
+
+class SamsungIn(BaseModel):
+    name: str
+    host: str
+    mac: str | None = None
+    device_id: int | None = None
+    tags: list[str] | None = None
+
+
+class SamsungPatch(BaseModel):
+    name: str | None = None
+    host: str | None = None
+    mac: str | None = None
+    device_id: int | None = None
+    tags: list[str] | None = None
+
+
+class SamsungPowerIn(BaseModel):
+    action: str
+    confirm: bool = False
+
+
+class SamsungKeyIn(BaseModel):
+    key: str
 
 
 class TagActionIn(BaseModel):
@@ -560,6 +593,38 @@ def control_router() -> APIRouter:
     @router.post("/rokus/{roku_id}/power", tags=["roku"])
     def roku_key(roku_id: int, body: RokuPowerIn, request: Request) -> dict[str, Any]:
         return roku_power(get_hub(), roku_id, body.action, confirm=body.confirm, source=request_source(request))
+
+    @router.get("/samsung", tags=["samsung"])
+    def samsung_tvs() -> list[dict[str, Any]]:
+        return list_samsung(get_hub())
+
+    @router.post("/samsung", tags=["samsung"], status_code=201)
+    def create_samsung(body: SamsungIn) -> dict[str, Any]:
+        return add_samsung(get_hub(), body.model_dump())
+
+    @router.patch("/samsung/{samsung_id}", tags=["samsung"])
+    def patch_samsung(samsung_id: int, body: SamsungPatch) -> dict[str, Any]:
+        return update_samsung(get_hub(), samsung_id, body.model_dump(exclude_unset=True))
+
+    @router.delete("/samsung/{samsung_id}", tags=["samsung"], status_code=204)
+    def delete_samsung(samsung_id: int):
+        remove_samsung(get_hub(), samsung_id)
+
+    @router.get("/samsung/{samsung_id}/status", tags=["samsung"])
+    def read_samsung(samsung_id: int) -> dict[str, Any]:
+        return samsung_status(get_hub(), samsung_id)
+
+    @router.post("/samsung/{samsung_id}/power", tags=["samsung"])
+    def samsung_power_route(samsung_id: int, body: SamsungPowerIn, request: Request) -> dict[str, Any]:
+        return samsung_power(get_hub(), samsung_id, body.action, confirm=body.confirm, source=request_source(request))
+
+    @router.post("/samsung/{samsung_id}/pair", tags=["samsung"])
+    def pair_samsung(samsung_id: int, request: Request) -> dict[str, Any]:
+        return samsung_pair(get_hub(), samsung_id, source=request_source(request))
+
+    @router.post("/samsung/{samsung_id}/key", tags=["samsung"])
+    def samsung_key_route(samsung_id: int, body: SamsungKeyIn, request: Request) -> dict[str, Any]:
+        return samsung_key(get_hub(), samsung_id, body.key, source=request_source(request))
 
     @router.get("/tags", tags=["tags"])
     def tags() -> list[str]:
