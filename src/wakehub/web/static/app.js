@@ -359,6 +359,11 @@ function methodSummary(kind, record, method) {
   return `${methodName(kind)}: ${record.host}${port}${tls}${outlet}`;
 }
 
+function deviceMac() {
+  const field = document.querySelector("#device-form [name=mac]");
+  return field ? field.value.trim() : "";
+}
+
 function methodRow(method, open) {
   const kind = method.kind || "wol";
   const ref = method.amt_id || method.jetkvm_id || method.plug_id || method.pdu_id || method.ups_id || method.roku_id || method.samsung_id || "";
@@ -367,6 +372,7 @@ function methodRow(method, open) {
   const fields = kind === "wol" ? `<p class="sub">Uses this device's MAC address and broadcast.</p>` : `
     <label>Record ${hardwareChoices(kind, ref)}</label>
     <label>Host <input name="method_host" value="${escapeHtml(record && record.host || "")}"></label>
+    ${kind === "samsung" ? `<label>MAC <input name="method_mac" value="${escapeHtml((record && record.mac) || deviceMac() || "")}" placeholder="AA:BB:CC:DD:EE:FF"></label>` : ""}
     <label>Port <input name="method_port" type="number" value="${escapeHtml(record && record.port || "")}"></label>
     <label class="check"><input type="checkbox" name="method_tls" ${record && record.use_tls ? "checked" : ""}> TLS</label>
     <label>Username <input name="method_username" value="${escapeHtml(record && record.username || "")}"></label>
@@ -1454,6 +1460,8 @@ function readMethods(form) {
     if (key && id) method[key] = id;
     const host = row.querySelector("[name=method_host]");
     if (host) method.host = host.value.trim();
+    const mac = row.querySelector("[name=method_mac]");
+    if (mac && mac.value.trim()) method.mac = mac.value.trim();
     const port = row.querySelector("[name=method_port]");
     if (port && String(port.value).trim()) method.port = Number(port.value);
     const tls = row.querySelector("[name=method_tls]");
@@ -1858,6 +1866,8 @@ document.body.addEventListener("change", (event) => {
     const record = findMethodRecord(row.dataset.kind, methodPick.value);
     const host = row.querySelector("[name=method_host]");
     if (host) host.value = (record && record.host) || "";
+    const mac = row.querySelector("[name=method_mac]");
+    if (mac) mac.value = (record && record.mac) || deviceMac();
     const port = row.querySelector("[name=method_port]");
     if (port) port.value = (record && record.port) || "";
     const tls = row.querySelector("[name=method_tls]");

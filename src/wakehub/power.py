@@ -414,6 +414,14 @@ def roku_power(hub: Hub, roku_id: int, action: str, *, confirm: bool, source: st
     return {"roku_id": roku_id, "action": action, "ok": True, **info}
 
 
+def _samsung_broadcast(hub: Hub, row) -> str:
+    if row["device_id"]:
+        device = hub.query_one("SELECT broadcast FROM devices WHERE id = ?", (row["device_id"],))
+        if device and device["broadcast"]:
+            return device["broadcast"]
+    return "255.255.255.255"
+
+
 def _samsung_state(client) -> dict[str, Any]:
     try:
         return client.device_info()
@@ -450,21 +458,22 @@ def samsung_power(hub: Hub, samsung_id: int, action: str, *, confirm: bool, sour
     if action == "off" and confirm is not True:
         raise ConfirmationRequired("off can turn the Samsung TV off; set confirm to true")
     row, client = samsung_client(hub, samsung_id)
+    sent_wol = False
+    sent_key = False
+    info: dict[str, Any] = {"power_state": ""}
     try:
-        sent_wol = False
-        if action == "on":
+        info = _samsung_state(client)
+        if action == "on" and info.get("reachable") and info.get("power_state") != "On":
+            store_samsung_token(hub, samsung_id, client.send_key("KEY_POWER"))
+            sent_key = True
+            info = _samsung_state(client)
+        elif action == "on" and not info.get("reachable"):
             if not row["mac"]:
                 raise WakeHubError("a Samsung TV needs a MAC address for Wake-on-LAN")
             from wakehub.wol import build_magic_packet, send_magic_packet
 
-            send_magic_packet(build_magic_packet(row["mac"]), "255.255.255.255", 9)
+            send_magic_packet(build_magic_packet(row["mac"]), _samsung_broadcast(hub, row), 9)
             sent_wol = True
-        info = _samsung_state(client)
-        sent_key = False
-        if action == "on" and info.get("reachable") and info.get("power_state") == "Standby":
-            store_samsung_token(hub, samsung_id, client.send_key("KEY_POWER"))
-            sent_key = True
-            info = _samsung_state(client)
         elif action == "off" and info.get("reachable") and info.get("power_state") == "On":
             store_samsung_token(hub, samsung_id, client.send_key("KEY_POWER"))
             sent_key = True

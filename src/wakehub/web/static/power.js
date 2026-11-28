@@ -959,6 +959,7 @@ function hardwareName(kind, id, fallback) {
     plug: state.power && state.power.plugs,
     ups: state.power && state.power.ups,
     roku: state.power && state.power.rokus,
+    samsung: state.power && state.power.samsung,
   }[kind] || [];
   const found = rows.find((row) => Number(row.id) === Number(id));
   return found && found.name ? found.name : fallback;

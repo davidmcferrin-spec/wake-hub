@@ -287,6 +287,8 @@ def _method_payload(item: dict[str, Any], kind: str, device_name: str, *, creati
     if kind == "plug" and creating:
         payload["kind"] = item.get("kind") or "shelly"
         payload["protocol"] = item.get("protocol") or "auto"
+    if kind == "samsung" and str(item.get("mac") or "").strip():
+        payload["mac"] = str(item["mac"]).strip()
     return payload
 
 
@@ -322,6 +324,10 @@ def sync_device_methods(
         if creating and not str(item.get("host") or "").strip():
             raise WakeHubError(f"a new {kind} method needs a host")
         payload = _method_payload(item, str(kind), device_name, creating=creating)
+        if creating and kind == "samsung" and not payload.get("mac"):
+            device = hub.query_one("SELECT mac FROM devices WHERE id = ?", (device_id,))
+            if device and device["mac"]:
+                payload["mac"] = device["mac"]
         if record_id:
             record_id = int(record_id)
             if payload:

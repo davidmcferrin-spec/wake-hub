@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 import socket
 import ssl
@@ -20,6 +21,8 @@ import httpx
 
 from wakehub.errors import UpstreamError, WakeHubError
 from wakehub.inventory import host_for_url
+
+log = logging.getLogger("wakehub.samsung")
 
 APP_NAME = "Wake Hub"
 _KEY = re.compile(r"^KEY_[A-Z0-9_]{1,32}$")
@@ -139,6 +142,13 @@ def _refused(message: dict[str, Any]) -> bool:
     return event in {"ms.channel.unauthorized", "ms.channel.timeOut"}
 
 
+def _redact(text: str, token: str) -> str:
+    if not token:
+        return text
+    quoted = quote(token, safe="")
+    return text.replace(token, "[token]").replace(quoted, "[token]")
+
+
 class SamsungClient:
     def __init__(
         self,
@@ -190,11 +200,18 @@ class SamsungClient:
         return token
 
     def _exchange(self, key: str | None, *, timeout: float) -> str:
-        last: Exception | None = None
-        for url, secure in self._targets():
+        targets = self._targets()
+        deadline = time.monotonic() + timeout
+        share = timeout / len(targets)
+        for url, secure in targets:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            # A dead 8002 must leave time to try 8001 inside the same budget.
+            attempt = min(share, remaining)
             try:
-                with self._connect(url, secure, timeout) as socket:
-                    message = _load_message(socket.recv(timeout=timeout))
+                with self._connect(url, secure, attempt) as socket:
+                    message = _load_message(socket.recv(timeout=attempt))
                     if _refused(message):
                         raise UpstreamError("the TV refused the remote; pair again and press Allow on the TV")
                     token = _token_from(message)
@@ -204,8 +221,9 @@ class SamsungClient:
             except UpstreamError:
                 raise
             except Exception as exc:
-                last = exc
-        raise UpstreamError("the Samsung TV did not accept the remote connection") from last
+                detail = _redact(str(exc), self.token)
+                log.warning("samsung remote connection failed: %s", detail)
+        raise UpstreamError("the Samsung TV did not accept the remote connection")
 
     def _targets(self) -> list[tuple[str, bool]]:
         host = host_for_url(self.host)
