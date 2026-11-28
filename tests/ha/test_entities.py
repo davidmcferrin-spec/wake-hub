@@ -21,11 +21,11 @@ def _entity_id(hass, platform, unique_id):
     return er.async_get(hass).async_get_entity_id(platform, DOMAIN, unique_id)
 
 
-def _device(hass, ident):
+def _device(hass, ident, entry_id):
     registry = dr.async_get(hass)
     finder = getattr(registry, "async_get_device_by_identifier", None)
     if finder is not None:
-        return finder((DOMAIN, ident))
+        return finder((DOMAIN, ident), entry_id)
     return registry.async_get_device(identifiers={(DOMAIN, ident)})
 
 
@@ -101,7 +101,7 @@ async def test_wake_button_posts_to_the_wake_endpoint(hass, aioclient_mock, enab
     entity_id = _entity_id(hass, "button", uid(entry, "device", 1, "wake"))
     assert entity_id
     assert _entity_id(hass, "switch", uid(entry, "device", 1, "power")) is None
-    device = _device(hass, f"{entry.entry_id}:device:1")
+    device = _device(hass, f"{entry.entry_id}:device:1", entry.entry_id)
     assert device.name == "Office PC"
     assert hass.states.get(entity_id).name == "Office PC Wake"
     await hass.services.async_call("button", "press", {"entity_id": entity_id}, blocking=True)
@@ -216,8 +216,8 @@ async def test_two_hubs_do_not_share_entity_ids(hass, aioclient_mock, enable_cus
     first_id = _entity_id(hass, "switch", uid(first, "plug", 4, "power"))
     second_id = _entity_id(hass, "switch", uid(second, "plug", 4, "power"))
     assert first_id and second_id and first_id != second_id
-    device_a = _device(hass, "hub-a:plug:4")
-    device_b = _device(hass, "hub-b:plug:4")
+    device_a = _device(hass, "hub-a:plug:4", first.entry_id)
+    device_b = _device(hass, "hub-b:plug:4", second.entry_id)
     assert device_a.id != device_b.id
 
 
