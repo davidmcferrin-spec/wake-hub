@@ -1,0 +1,42 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Wake Hub",
+        "description": "Use the Wake Hub address and the API access token from Settings.",
+        "data": {
+          "url": "URL",
+          "token": "Access token"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Update the Wake Hub token",
+        "description": "Wake Hub rejected the saved token. Enter the current access token.",
+        "data": {
+          "token": "Access token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Wake Hub did not answer.",
+      "invalid_auth": "The access token was rejected.",
+      "invalid_url": "The URL must start with http:// or https://.",
+      "unknown": "Wake Hub could not be set up."
+    },
+    "abort": {
+      "already_configured": "This Wake Hub is already configured.",
+      "reauth_successful": "The token was updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Wake Hub options",
+        "data": {
+          "scan_interval": "Poll interval (seconds)",
+          "kinds": "Included kinds"
+        }
+      }
+    }
+  }
+}

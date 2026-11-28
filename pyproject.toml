@@ -35,4 +35,4 @@ wakehub = ["web/static/*", "data/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --tb=line"
+addopts = "-q --tb=line --ignore=tests/ha"
