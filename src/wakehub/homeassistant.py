@@ -8,6 +8,7 @@ integrations. The access token is never written here; the header is
 from __future__ import annotations
 
 import json
+import unicodedata
 from typing import Any
 
 from wakehub.errors import WakeHubError
@@ -30,17 +31,47 @@ class _Secret:
 
 
 def _slug(value: object) -> str:
+    # Entity ids are ASCII. Accents fold, and other scripts drop out.
+    folded = unicodedata.normalize("NFKD", str(value or ""))
+    ascii_text = folded.encode("ascii", "ignore").decode("ascii").lower()
     chars: list[str] = []
     previous = False
-    for char in str(value or "").strip().lower():
-        if char.isalnum():
+    for char in ascii_text:
+        if char.isascii() and char.isalnum():
             chars.append(char)
             previous = False
         elif not previous:
             chars.append("_")
             previous = True
-    text = "".join(chars).strip("_")[:40]
-    return text or "item"
+    return "".join(chars).strip("_")[:40]
+
+
+def _has_jinja(text: str) -> bool:
+    return "{{" in text or "{%" in text or "{#" in text
+
+
+def display_name(text: object) -> str:
+    """User text that Home Assistant will render as a template."""
+    value = str(text)
+    if not _has_jinja(value):
+        return value
+    return "{{ " + json.dumps(value, ensure_ascii=False) + " }}"
+
+
+def payload_text(payload: dict[str, Any]) -> str:
+    encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+    if not _has_jinja(encoded):
+        return encoded
+    return "{{ " + json.dumps(encoded, ensure_ascii=False) + " }}"
+
+
+def default_base_url(hub: Hub) -> str:
+    """Saved public_url or base_url, otherwise this machine."""
+    for key in ("public_url", "base_url"):
+        stored = (hub.setting(key) or "").strip().rstrip("/")
+        if stored.startswith(("http://", "https://")) and not any(char.isspace() for char in stored):
+            return stored
+    return "http://127.0.0.1:8765"
 
 
 def _split(value: str) -> list[str]:
@@ -126,7 +157,7 @@ class _Package:
         self.buttons: list[dict[str, Any]] = []
         self.scripts: dict[str, dict[str, Any]] = {}
         self._used: set[str] = set()
-        self._seen_tags: list[str] = []
+        self._sensor_objects: set[str] = set()
 
     def want(self, kind: str) -> bool:
         return kind in self.kinds
@@ -139,12 +170,6 @@ class _Package:
             return False
         return True
 
-    def note_tags(self, tags: list[str] | None) -> None:
-        for tag in tags or []:
-            key = tag_key(tag)
-            if key and key not in {tag_key(item) for item in self._seen_tags}:
-                self._seen_tags.append(str(tag).strip().lstrip("#"))
-
     def claim(self, key: str) -> str:
         candidate = key
         number = 2
@@ -155,7 +180,19 @@ class _Package:
         return candidate
 
     def base_id(self, kind: str, record_id: object, name: object) -> str:
-        return self.claim(f"wakehub_{kind}_{record_id}_{_slug(name)}")
+        slug = _slug(name)
+        tail = f"_{slug}" if slug else ""
+        return self.claim(f"wakehub_{kind}_{record_id}{tail}")
+
+    def sensor_object(self, friendly: str, fallback: str) -> str:
+        base = _slug(friendly) or fallback
+        candidate = base
+        number = 2
+        while candidate in self._sensor_objects:
+            candidate = f"{base}_{number}"
+            number += 1
+        self._sensor_objects.add(candidate)
+        return candidate
 
     def command(self, key: str, path: str, payload: dict[str, Any] | None, *, timeout: int = 20) -> str:
         name = self.claim(key)
@@ -167,30 +204,35 @@ class _Package:
             "timeout": timeout,
         }
         if payload is not None:
-            body["payload"] = json.dumps(payload, separators=(",", ":"))
+            body["payload"] = payload_text(payload)
         self.commands[name] = body
         return name
 
-    def binary(self, url: str, sensors: list[dict[str, Any]]) -> None:
-        self.rest.append({
+    def rest_resource(self, url: str, *, binary: list[dict[str, Any]] | None = None, sensors: list[dict[str, Any]] | None = None) -> None:
+        # One URL is polled once, even when it feeds a binary sensor and a sensor.
+        for entry in self.rest:
+            if entry["resource"] != url:
+                continue
+            if binary:
+                entry.setdefault("binary_sensor", []).extend(binary)
+            if sensors:
+                entry.setdefault("sensor", []).extend(sensors)
+            return
+        entry: dict[str, Any] = {
             "resource": url,
             "scan_interval": self.scan_interval,
             "headers": {"Authorization": _Secret(_SECRET)},
-            "binary_sensor": sensors,
-        })
-
-    def sensor(self, url: str, sensors: list[dict[str, Any]]) -> None:
-        self.rest.append({
-            "resource": url,
-            "scan_interval": self.scan_interval,
-            "headers": {"Authorization": _Secret(_SECRET)},
-            "sensor": sensors,
-        })
+        }
+        if binary:
+            entry["binary_sensor"] = binary
+        if sensors:
+            entry["sensor"] = sensors
+        self.rest.append(entry)
 
     def switch(self, name: str, entity: str, sensor_id: str, on_command: str, off_command: str) -> None:
         switch_id = self.claim(f"{entity}_switch")
         self.switches.append({
-            "name": name,
+            "name": display_name(name),
             "unique_id": switch_id,
             "default_entity_id": f"switch.{entity}",
             "state": "{{ is_state('binary_sensor." + sensor_id + "', 'on') }}",
@@ -201,7 +243,7 @@ class _Package:
     def button(self, name: str, entity: str, command: str) -> None:
         button_id = self.claim(f"{entity}_button")
         self.buttons.append({
-            "name": name,
+            "name": display_name(name),
             "unique_id": button_id,
             "default_entity_id": f"button.{entity}",
             "press": [{"action": f"rest_command.{command}"}],
@@ -210,7 +252,7 @@ class _Package:
     def script(self, key: str, name: str, command: str) -> None:
         script_id = self.claim(key)
         self.scripts[script_id] = {
-            "alias": name,
+            "alias": display_name(name),
             "mode": "single",
             "sequence": [{"action": f"rest_command.{command}"}],
         }
@@ -235,7 +277,6 @@ class _Package:
                     continue
                 if not self.allow(device.get("tags")):
                     continue
-                self.note_tags(device.get("tags"))
                 self._device(device)
         if self.want("pdu"):
             outlets = list_outlet_records(hub)
@@ -248,7 +289,6 @@ class _Package:
                 tags = outlet.get("tags") or parent.get("tags") or []
                 if not self.allow(tags):
                     continue
-                self.note_tags(tags)
                 by_pdu.setdefault(outlet["pdu_id"], []).append(outlet)
             for pdu_id, rows in by_pdu.items():
                 self._outlets(parents[pdu_id], rows)
@@ -265,10 +305,9 @@ class _Package:
             for record in loader(hub):
                 if not self.allow(record.get("tags")):
                     continue
-                self.note_tags(record.get("tags"))
                 method(record)
         if self.want("tag"):
-            self._tags()
+            self._tags(hub)
         if self.want("salvo"):
             for salvo in list_salvos(hub):
                 if not self._allow_salvo(salvo):
@@ -286,40 +325,52 @@ class _Package:
     def _device(self, device: dict[str, Any]) -> None:
         methods = {str(item.get("kind") or "") for item in device.get("methods") or []}
         entity = self.base_id("device", device["id"], device["name"])
-        sensor_id, sensor = self._sensor_row(entity, "{{ value_json.reachable }}", "connectivity")
-        self.binary(f"{self.base}/api/v1/devices/{device['id']}/status", [sensor])
+        _sensor_id, object_id, sensor = self._sensor_row(entity, device["name"], "{{ value_json.reachable }}", "connectivity")
+        self.rest_resource(f"{self.base}/api/v1/devices/{device['id']}/status", binary=[sensor])
+        # Wake-on-LAN alone is the wake button. A second power-on command would do the same thing.
+        on_methods = (methods & _ACTION_KINDS["on"]) - {"wol"}
+        off_methods = methods & _ACTION_KINDS["off"]
         on_command = ""
         off_command = ""
-        if methods & _ACTION_KINDS["on"]:
+        if on_methods:
             on_command = self.command(
                 f"{entity}_on",
                 f"/api/v1/devices/{device['id']}/power",
                 {"action": "on", "method": "auto", "confirm": False},
             )
-        if methods & _ACTION_KINDS["off"]:
+        if off_methods:
             off_command = self.command(
                 f"{entity}_off",
                 f"/api/v1/devices/{device['id']}/power",
                 {"action": "off", "method": "auto", "confirm": True},
             )
         if on_command and off_command:
-            self.switch(device["name"], entity, sensor_id, on_command, off_command)
+            self.switch(device["name"], entity, object_id, on_command, off_command)
         elif on_command:
             self.button(f"{device['name']} on", f"{entity}_on", on_command)
         elif off_command:
             self.button(f"{device['name']} off", f"{entity}_off", off_command)
-        if device.get("mac"):
+        if device.get("mac") and not on_command:
             wake = self.command(f"{entity}_wake", f"/api/v1/devices/{device['id']}/wake", {}, timeout=60)
             self.button(f"{device['name']} wake", f"{entity}_wake", wake)
 
-    def _sensor_row(self, entity: str, template: str, device_class: str) -> tuple[str, dict[str, Any]]:
+    def _sensor_row(self, entity: str, friendly: str, template: str, device_class: str) -> tuple[str, str, dict[str, Any]]:
         sensor_id = self.claim(f"{entity}_state")
-        return sensor_id, {
-            "name": sensor_id,
+        plain = str(friendly)
+        if _has_jinja(plain):
+            object_id = sensor_id
+            name = sensor_id
+        else:
+            object_id = self.sensor_object(plain, sensor_id)
+            name = plain
+        row: dict[str, Any] = {
+            "name": name,
             "unique_id": sensor_id,
             "value_template": template,
-            "device_class": device_class,
         }
+        if device_class:
+            row["device_class"] = device_class
+        return sensor_id, object_id, row
 
     def _outlets(self, pdu: dict[str, Any], outlets: list[dict[str, Any]]) -> None:
         sensors = []
@@ -327,8 +378,9 @@ class _Package:
         for outlet in outlets:
             label = outlet.get("name") or f"{pdu['name']} outlet {outlet['number']}"
             entity = self.base_id("outlet", outlet["id"], label)
-            sensor_id, sensor = self._sensor_row(
+            _sensor_id, object_id, sensor = self._sensor_row(
                 entity,
+                label,
                 "{{ (value_json.outlets | selectattr('number', 'equalto', " + str(int(outlet["number"])) + ") | first).on }}",
                 "power",
             )
@@ -343,24 +395,24 @@ class _Package:
                 f"/api/v1/pdus/{pdu['id']}/outlets/{outlet['number']}",
                 {"action": "off", "confirm": True},
             )
-            pending.append((label, entity, sensor_id, on_command, off_command))
+            pending.append((label, entity, object_id, on_command, off_command))
             reboot = self.command(
                 f"{entity}_reboot",
                 f"/api/v1/pdus/{pdu['id']}/outlets/{outlet['number']}",
                 {"action": "reboot", "confirm": True},
             )
             self.button(f"{label} reboot", f"{entity}_reboot", reboot)
-        self.binary(f"{self.base}/api/v1/pdus/{pdu['id']}/outlets", sensors)
+        self.rest_resource(f"{self.base}/api/v1/pdus/{pdu['id']}/outlets", binary=sensors)
         for label, entity, sensor_id, on_command, off_command in pending:
             self.switch(label, entity, sensor_id, on_command, off_command)
 
     def _amt(self, record: dict[str, Any]) -> None:
         entity = self.base_id("amt", record["id"], record["name"])
-        sensor_id, sensor = self._sensor_row(entity, "{{ value_json.power_state == 2 }}", "power")
-        self.binary(f"{self.base}/api/v1/amt/{record['id']}/power", [sensor])
+        _sensor_id, object_id, sensor = self._sensor_row(entity, record["name"], "{{ value_json.power_state == 2 }}", "power")
+        self.rest_resource(f"{self.base}/api/v1/amt/{record['id']}/power", binary=[sensor])
         on_command = self.command(f"{entity}_on", f"/api/v1/amt/{record['id']}/power", {"action": "on", "confirm": False})
         off_command = self.command(f"{entity}_off", f"/api/v1/amt/{record['id']}/power", {"action": "off", "confirm": True})
-        self.switch(record["name"], entity, sensor_id, on_command, off_command)
+        self.switch(record["name"], entity, object_id, on_command, off_command)
         for action in ("reboot", "shutdown"):
             command = self.command(
                 f"{entity}_{action}",
@@ -371,8 +423,8 @@ class _Package:
 
     def _jetkvm(self, record: dict[str, Any]) -> None:
         entity = self.base_id("jetkvm", record["id"], record["name"])
-        _sensor_id, sensor = self._sensor_row(entity, "{{ value_json.reachable }}", "connectivity")
-        self.binary(f"{self.base}/api/v1/jetkvm/{record['id']}/status", [sensor])
+        _sensor_id, _object_id, sensor = self._sensor_row(entity, record["name"], "{{ value_json.reachable }}", "connectivity")
+        self.rest_resource(f"{self.base}/api/v1/jetkvm/{record['id']}/status", binary=[sensor])
         # power-short is the on press. power-long and reset can turn the machine off.
         pairs = (
             ("power-short", "on", False),
@@ -389,29 +441,22 @@ class _Package:
 
     def _plug(self, record: dict[str, Any]) -> None:
         entity = self.base_id("plug", record["id"], record["name"])
-        sensor_id, sensor = self._sensor_row(entity, "{{ value_json.on }}", "power")
-        self.binary(f"{self.base}/api/v1/plugs/{record['id']}/status", [sensor])
+        _sensor_id, object_id, sensor = self._sensor_row(entity, record["name"], "{{ value_json.on }}", "power")
+        self.rest_resource(f"{self.base}/api/v1/plugs/{record['id']}/status", binary=[sensor])
         on_command = self.command(f"{entity}_on", f"/api/v1/plugs/{record['id']}/power", {"action": "on", "confirm": False})
         off_command = self.command(f"{entity}_off", f"/api/v1/plugs/{record['id']}/power", {"action": "off", "confirm": True})
-        self.switch(record["name"], entity, sensor_id, on_command, off_command)
+        self.switch(record["name"], entity, object_id, on_command, off_command)
 
     def _ups(self, record: dict[str, Any]) -> None:
         entity = self.base_id("ups", record["id"], record["name"])
-        battery_id = self.claim(f"{entity}_battery")
-        load_id = self.claim(f"{entity}_load")
-        url = f"{self.base}/api/v1/ups/{record['id']}/status"
-        self.binary(url, [{
-            "name": battery_id,
-            "unique_id": battery_id,
-            "value_template": "{{ value_json.on_battery }}",
-            "device_class": "battery",
-        }])
-        self.sensor(url, [{
-            "name": load_id,
-            "unique_id": load_id,
-            "value_template": "{{ value_json.load_pct }}",
-            "unit_of_measurement": "%",
-        }])
+        _battery_id, _battery_object, battery = self._sensor_row(entity + "_battery", f"{record['name']} on battery", "{{ value_json.on_battery }}", "")
+        _load_id, _load_object, load = self._sensor_row(entity + "_load", f"{record['name']} load", "{{ value_json.load_pct }}", "")
+        load["unit_of_measurement"] = "%"
+        self.rest_resource(
+            f"{self.base}/api/v1/ups/{record['id']}/status",
+            binary=[battery],
+            sensors=[load],
+        )
         for action, label, confirm in (
             ("turn_on", "on", False),
             ("turn_off", "off", True),
@@ -427,19 +472,19 @@ class _Package:
 
     def _roku(self, record: dict[str, Any]) -> None:
         entity = self.base_id("roku", record["id"], record["name"])
-        sensor_id, sensor = self._sensor_row(entity, "{{ value_json.on }}", "power")
-        self.binary(f"{self.base}/api/v1/rokus/{record['id']}/status", [sensor])
+        _sensor_id, object_id, sensor = self._sensor_row(entity, record["name"], "{{ value_json.on }}", "power")
+        self.rest_resource(f"{self.base}/api/v1/rokus/{record['id']}/status", binary=[sensor])
         on_command = self.command(f"{entity}_on", f"/api/v1/rokus/{record['id']}/power", {"action": "on", "confirm": False})
         off_command = self.command(f"{entity}_off", f"/api/v1/rokus/{record['id']}/power", {"action": "off", "confirm": True})
-        self.switch(record["name"], entity, sensor_id, on_command, off_command)
+        self.switch(record["name"], entity, object_id, on_command, off_command)
 
     def _samsung(self, record: dict[str, Any]) -> None:
         entity = self.base_id("samsung", record["id"], record["name"])
-        sensor_id, sensor = self._sensor_row(entity, "{{ value_json.on }}", "power")
-        self.binary(f"{self.base}/api/v1/samsung/{record['id']}/status", [sensor])
+        _sensor_id, object_id, sensor = self._sensor_row(entity, record["name"], "{{ value_json.on }}", "power")
+        self.rest_resource(f"{self.base}/api/v1/samsung/{record['id']}/status", binary=[sensor])
         on_command = self.command(f"{entity}_on", f"/api/v1/samsung/{record['id']}/power", {"action": "on", "confirm": False})
         off_command = self.command(f"{entity}_off", f"/api/v1/samsung/{record['id']}/power", {"action": "off", "confirm": True})
-        self.switch(record["name"], entity, sensor_id, on_command, off_command)
+        self.switch(record["name"], entity, object_id, on_command, off_command)
         for key, label in _SAMSUNG_KEYS:
             command = self.command(
                 f"{entity}_{_slug(label)}",
@@ -448,12 +493,14 @@ class _Package:
             )
             self.button(f"{record['name']} {label}", f"{entity}_{_slug(label)}", command)
 
-    def _tags(self) -> None:
-        for tag in self._seen_tags:
+    def _tags(self, hub: Hub) -> None:
+        from wakehub.tags import list_tags
+
+        for tag in list_tags(hub):
             if not self.allow([tag]):
                 continue
             for action in ("wake", "on", "off"):
-                entity = self.base_id("tag", _slug(tag), action)
+                entity = self.base_id("tag", _slug(tag) or "tag", action)
                 command = self.command(
                     f"{entity}_run",
                     "/api/v1/tags/action",
@@ -517,7 +564,13 @@ def _scalar(value: Any) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, str):
-        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        escaped = (
+            value.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
+        )
         return f'"{escaped}"'
     if value == {}:
         return "{}"

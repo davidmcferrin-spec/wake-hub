@@ -1991,13 +1991,22 @@ window.addEventListener("hashchange", () => {
 window.addEventListener("resize", () => {
   document.querySelectorAll(".more .menu:not(.hidden)").forEach((menu) => placeMenu(menu.parentElement));
 });
-window.addEventListener("scroll", () => {
-  if (menuScrollArmed) closeMenus();
+function menuConsumesScroll(menu, target) {
+  if (!menu || !target) return false;
+  const inside = target === menu || (menu.contains && menu.contains(target));
+  return inside && menu.scrollHeight > menu.clientHeight + 1;
+}
+
+window.addEventListener("scroll", (event) => {
+  if (!menuScrollArmed) return;
+  const menu = document.querySelector(".more .menu:not(.hidden)");
+  if (menuConsumesScroll(menu, event.target)) return;
+  closeMenus();
 }, true);
 window.addEventListener("wheel", (event) => {
   const menu = document.querySelector(".more .menu:not(.hidden)");
   if (!menu) return;
-  if (menu.contains(event.target) && menu.scrollHeight > menu.clientHeight + 1) return;
+  if (menuConsumesScroll(menu, event.target)) return;
   closeMenus();
 }, { capture: true, passive: true });
 document.addEventListener("keydown", (event) => {
