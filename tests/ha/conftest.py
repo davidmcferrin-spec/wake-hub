@@ -14,7 +14,11 @@ if str(ROOT) not in sys.path:
 def auto_enable_custom_integrations(enable_custom_integrations, verify_cleanup):
     """Load custom_components/wakehub for every test."""
     yield
-    # The c-ares resolver starts a daemon thread the Home Assistant test plugin does not expect.
+    # Home Assistant 2025 rejects the c-ares thread name. 2026 allows that name.
+    from homeassistant.const import MAJOR_VERSION
+
+    if MAJOR_VERSION >= 2026:
+        return
     import threading
 
     for thread in threading.enumerate():

@@ -8,7 +8,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import WakeHubCoordinator
-from .entity import WakeHubEntity
+from .entity import WakeHubEntity, async_command, track_entities
 
 
 def _power_methods(device: dict) -> set[str]:
@@ -20,8 +20,7 @@ def _has_on_off(device: dict) -> bool:
     return bool(methods - {"wol"}) and bool(methods & {"plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung"})
 
 
-async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
-    coordinator: WakeHubCoordinator = hass.data[DOMAIN][entry.entry_id]
+def _switches(coordinator: WakeHubCoordinator) -> list[SwitchEntity]:
     data = coordinator.data
     entities: list[SwitchEntity] = []
     for device in data["devices"]:
@@ -39,19 +38,23 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
         entities.append(PowerSwitch(coordinator, "samsung", tv, "samsung_state", "/api/v1/samsung/{id}/power", "on"))
     for amt in data["amts"]:
         entities.append(AmtSwitch(coordinator, amt))
-    async_add_entities(entities)
+    return entities
+
+
+async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
+    coordinator: WakeHubCoordinator = hass.data[DOMAIN][entry.entry_id]
+    track_entities(entry, coordinator, async_add_entities, _switches)
 
 
 class _CommandSwitch(WakeHubEntity, SwitchEntity):
-    def __init__(self, coordinator, kind: str, record_id, name: str) -> None:
-        super().__init__(coordinator, kind, record_id, name, "power")
+    def __init__(self, coordinator, kind: str, record_id, device_name: str) -> None:
+        super().__init__(coordinator, kind, record_id, "power", device_name=device_name)
         self._path = ""
 
     async def _set(self, action: str) -> None:
         # The person pressed the entity, so the confirm the API asks for is already given.
         confirm = action != "on"
-        await self.coordinator.client.post(self._path, {"action": action, "confirm": confirm})
-        await self.coordinator.async_request_refresh()
+        await async_command(self.coordinator, self._path, {"action": action, "confirm": confirm})
 
     async def async_turn_on(self, **kwargs) -> None:
         await self._set("on")
@@ -67,8 +70,11 @@ class DeviceSwitch(_CommandSwitch):
 
     async def _set(self, action: str) -> None:
         confirm = action != "on"
-        await self.coordinator.client.post(self._path, {"action": action, "method": "auto", "confirm": confirm})
-        await self.coordinator.async_request_refresh()
+        await async_command(
+            self.coordinator,
+            self._path,
+            {"action": action, "method": "auto", "confirm": confirm},
+        )
 
     @property
     def is_on(self) -> bool | None:

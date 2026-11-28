@@ -7,12 +7,16 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .entity import WakeHubEntity
+from .entity import WakeHubEntity, track_entities
+
+
+def _loads(coordinator) -> list[SensorEntity]:
+    return [LoadSensor(coordinator, ups) for ups in coordinator.data["ups"]]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities(LoadSensor(coordinator, ups) for ups in coordinator.data["ups"])
+    track_entities(entry, coordinator, async_add_entities, _loads)
 
 
 class LoadSensor(WakeHubEntity, SensorEntity):
@@ -20,7 +24,7 @@ class LoadSensor(WakeHubEntity, SensorEntity):
     _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, coordinator, record: dict) -> None:
-        super().__init__(coordinator, "ups", record["id"], f"{record['name']} load", "load", device_name=record["name"])
+        super().__init__(coordinator, "ups", record["id"], "load", device_name=record["name"])
 
     @property
     def native_value(self):

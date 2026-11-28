@@ -87,16 +87,13 @@ Wake Hub can be added as a custom integration, or as a YAML package generated fr
 
 ### Custom integration
 
-The integration is `custom_components/wakehub` in this repository.
+The integration folder is [custom_components/wakehub](https://github.com/davidmcferrin-spec/wake-hub/tree/main/custom_components/wakehub).
 
-Manual install:
+Install it by copying `custom_components/wakehub` into Home Assistant's `config/custom_components`, or add https://github.com/davidmcferrin-spec/wake-hub as a HACS custom repository (category Integration).
 
-1. Copy `custom_components/wakehub` into Home Assistant's `config/custom_components/wakehub`.
-2. Restart Home Assistant.
-3. Add the Wake Hub integration. Enter the Wake Hub URL and the API access token from Settings.
-4. Options set the poll interval and which kinds to load.
-
-This repository is private. HACS cannot download a private repository. HACS can be used later only if this repository is public, or if a public repository contains just the integration. Do not expect `HACS` → `Add repository` to work against this private GitHub URL.
+1. Restart Home Assistant after the copy, or after HACS finishes installing.
+2. Add the Wake Hub integration. Enter the Wake Hub URL and the API access token from Settings.
+3. Options set the poll interval and which kinds to load.
 
 The integration adds one Home Assistant device per Wake Hub record:
 

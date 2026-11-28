@@ -7,11 +7,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .entity import WakeHubEntity
+from .entity import WakeHubEntity, track_entities
 
 
-async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
-    coordinator = hass.data[DOMAIN][entry.entry_id]
+def _sensors(coordinator) -> list[BinarySensorEntity]:
     data = coordinator.data
     entities: list[BinarySensorEntity] = []
     for device in data["devices"]:
@@ -22,14 +21,19 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
         entities.append(ReachSensor(coordinator, "jetkvm", jet["id"], jet["name"], "jetkvm_state", "reachable"))
     for ups in data["ups"]:
         entities.append(BatterySensor(coordinator, ups))
-    async_add_entities(entities)
+    return entities
+
+
+async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    track_entities(entry, coordinator, async_add_entities, _sensors)
 
 
 class ReachSensor(WakeHubEntity, BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
 
-    def __init__(self, coordinator, kind: str, record_id, name: str, state_key: str, flag: str) -> None:
-        super().__init__(coordinator, kind, record_id, f"{name} reachability", "reachable", device_name=name)
+    def __init__(self, coordinator, kind: str, record_id, device_name: str, state_key: str, flag: str) -> None:
+        super().__init__(coordinator, kind, record_id, "reachable", device_name=device_name)
         self._state_key = state_key
         self._flag = flag
 
@@ -37,6 +41,11 @@ class ReachSensor(WakeHubEntity, BinarySensorEntity):
     def is_on(self) -> bool | None:
         key = int(self._record_id) if self._kind != "tag" else self._record_id
         state = self.coordinator.data[self._state_key].get(key)
+        # A JetKVM that does not answer is off. A missing computer probe stays unknown.
+        if self._kind == "jetkvm":
+            if not isinstance(state, dict):
+                return False
+            return bool(state.get(self._flag))
         if not state or self._flag not in state:
             return None
         return bool(state[self._flag])
@@ -46,7 +55,7 @@ class BatterySensor(WakeHubEntity, BinarySensorEntity):
     """On battery is a power source, not a charge percentage."""
 
     def __init__(self, coordinator, record: dict) -> None:
-        super().__init__(coordinator, "ups", record["id"], f"{record['name']} on battery", "on_battery", device_name=record["name"])
+        super().__init__(coordinator, "ups", record["id"], "on_battery", device_name=record["name"])
 
     @property
     def is_on(self) -> bool | None:

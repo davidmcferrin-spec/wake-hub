@@ -6,24 +6,27 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_TOKEN
 
 from .const import CONF_TOKEN as WAKEHUB_TOKEN
-from .const import DOMAIN
+from .const import CONF_URL, DOMAIN
 
-TO_REDACT = {CONF_TOKEN, WAKEHUB_TOKEN, "access_token", "authorization"}
+TO_REDACT = {CONF_TOKEN, WAKEHUB_TOKEN, CONF_URL, "url", "access_token", "authorization"}
 
 
-def _scrub(value, token: str):
+def _scrub(value, secrets: tuple[str, ...]):
     if isinstance(value, dict):
-        return {key: _scrub(item, token) for key, item in value.items()}
+        return {key: _scrub(item, secrets) for key, item in value.items()}
     if isinstance(value, list):
-        return [_scrub(item, token) for item in value]
-    if isinstance(value, str) and token and token in value:
-        return value.replace(token, "**REDACTED**")
+        return [_scrub(item, secrets) for item in value]
+    if isinstance(value, str):
+        for secret in secrets:
+            if secret and secret in value:
+                value = value.replace(secret, "**REDACTED**")
+        return value
     return value
 
 
 async def async_get_config_entry_diagnostics(hass, entry):
     coordinator = hass.data[DOMAIN][entry.entry_id]
-    token = entry.data.get(WAKEHUB_TOKEN, "")
+    secrets = (entry.data.get(WAKEHUB_TOKEN, ""), entry.data.get(CONF_URL, ""))
     summary = {
         "kinds": sorted(coordinator.kinds()),
         "counts": {key: len(value) for key, value in coordinator.data.items() if isinstance(value, (list, dict))},
@@ -32,4 +35,4 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "entry": async_redact_data(entry.as_dict(), TO_REDACT),
         "data": summary,
     }
-    return _scrub(payload, token)
+    return _scrub(payload, secrets)

@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import DOMAIN, SALVO_TIMEOUT
 from .coordinator import WakeHubCoordinator
-from .entity import WakeHubEntity, slug
+from .entity import WakeHubEntity, async_command, slug, track_entities
 
 
-async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
-    coordinator: WakeHubCoordinator = hass.data[DOMAIN][entry.entry_id]
+def _buttons(coordinator: WakeHubCoordinator) -> list[ButtonEntity]:
     data = coordinator.data
     entities: list[ButtonEntity] = []
     for device in data["devices"]:
@@ -27,10 +27,10 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
                     coordinator,
                     "device",
                     device["id"],
-                    f"{device['name']} wake",
                     "wake",
                     f"/api/v1/devices/{device['id']}/wake",
                     {},
+                    device_name=device["name"],
                 )
             )
         for action, capable in (
@@ -44,7 +44,6 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
                     coordinator,
                     "device",
                     device["id"],
-                    f"{device['name']} {action}",
                     action,
                     f"/api/v1/devices/{device['id']}/power",
                     {"action": action, "method": "auto", "confirm": True},
@@ -58,7 +57,6 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
                     coordinator,
                     "amt",
                     amt["id"],
-                    f"{amt['name']} {action}",
                     action,
                     f"/api/v1/amt/{amt['id']}/power",
                     {"action": action, "confirm": True},
@@ -66,14 +64,13 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
                 )
             )
     for jet in data["jetkvms"]:
-        for action, label, confirm in (("power-short", "on", False), ("power-long", "off", True), ("reset", "reset", True)):
+        for action, role, confirm in (("power-short", "power_short", False), ("power-long", "power_long", True), ("reset", "reset", True)):
             entities.append(
                 ApiButton(
                     coordinator,
                     "jetkvm",
                     jet["id"],
-                    f"{jet['name']} {label}",
-                    slug(action) or action,
+                    role,
                     f"/api/v1/jetkvm/{jet['id']}/power",
                     {"action": action, "confirm": confirm, "extension": "auto"},
                     device_name=jet["name"],
@@ -87,7 +84,6 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
                     coordinator,
                     "outlet",
                     outlet["id"],
-                    f"{label} reboot",
                     "reboot",
                     f"/api/v1/pdus/{pdu['id']}/outlets/{outlet['number']}",
                     {"action": "reboot", "confirm": True},
@@ -95,18 +91,17 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
                 )
             )
     for ups in data["ups"]:
-        for action, label, confirm in (
-            ("turn_on", "on", False),
-            ("turn_off", "off", True),
-            ("reboot", "reboot", True),
-            ("shutdown", "shutdown", True),
+        for action, confirm in (
+            ("turn_on", False),
+            ("turn_off", True),
+            ("reboot", True),
+            ("shutdown", True),
         ):
             entities.append(
                 ApiButton(
                     coordinator,
                     "ups",
                     ups["id"],
-                    f"{ups['name']} {label}",
                     action,
                     f"/api/v1/ups/{ups['id']}/action",
                     {"action": action, "confirm": confirm},
@@ -114,14 +109,13 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
                 )
             )
     for tv in data["samsung"]:
-        for key, label in (("KEY_VOLUP", "volume_up"), ("KEY_VOLDOWN", "volume_down"), ("KEY_MUTE", "mute")):
+        for key, role in (("KEY_VOLUP", "volume_up"), ("KEY_VOLDOWN", "volume_down"), ("KEY_MUTE", "mute")):
             entities.append(
                 ApiButton(
                     coordinator,
                     "samsung",
                     tv["id"],
-                    f"{tv['name']} {label.replace('_', ' ')}",
-                    label,
+                    role,
                     f"/api/v1/samsung/{tv['id']}/key",
                     {"key": key},
                     device_name=tv["name"],
@@ -139,7 +133,6 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
                     coordinator,
                     "tag",
                     tag_id,
-                    f"#{tag} {action}",
                     action,
                     "/api/v1/tags/action",
                     {"tags": [tag], "action": action, "confirm": True},
@@ -147,18 +140,25 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
                 )
             )
     for salvo in data["salvos"]:
+        slug_path = quote(str(salvo["slug"]), safe="")
         entities.append(
             ApiButton(
                 coordinator,
                 "salvo",
                 salvo["id"],
-                salvo["name"],
                 "run",
-                f"/api/v1/salvos/{salvo['slug']}/run",
+                f"/api/v1/salvos/{slug_path}/run",
                 {"confirm": True, "dry_run": False},
+                device_name=salvo["name"],
+                timeout=SALVO_TIMEOUT,
             )
         )
-    async_add_entities(entities)
+    return entities
+
+
+async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
+    coordinator: WakeHubCoordinator = hass.data[DOMAIN][entry.entry_id]
+    track_entities(entry, coordinator, async_add_entities, _buttons)
 
 
 class ApiButton(WakeHubEntity, ButtonEntity):
@@ -169,17 +169,17 @@ class ApiButton(WakeHubEntity, ButtonEntity):
         coordinator,
         kind: str,
         record_id,
-        name: str,
         role: str,
         path: str,
         body: dict[str, Any],
         *,
-        device_name: str | None = None,
+        device_name: str,
+        timeout: float = 30,
     ) -> None:
-        super().__init__(coordinator, kind, record_id, name, role, device_name=device_name)
+        super().__init__(coordinator, kind, record_id, role, device_name=device_name)
         self._path = path
         self._body = body
+        self._timeout = timeout
 
     async def async_press(self) -> None:
-        await self.coordinator.client.post(self._path, self._body)
-        await self.coordinator.async_request_refresh()
+        await async_command(self.coordinator, self._path, self._body, timeout=self._timeout)

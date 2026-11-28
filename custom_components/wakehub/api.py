@@ -37,10 +37,10 @@ class WakeHubClient:
     async def get(self, path: str) -> Any:
         return await self._request("get", path)
 
-    async def post(self, path: str, body: dict[str, Any] | None) -> Any:
-        return await self._request("post", path, body)
+    async def post(self, path: str, body: dict[str, Any] | None, *, timeout: float = 30) -> Any:
+        return await self._request("post", path, body, timeout=timeout)
 
-    async def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+    async def _request(self, method: str, path: str, body: dict[str, Any] | None = None, *, timeout: float = 30) -> Any:
         # The bearer token stays in the header and out of log lines.
         try:
             async with self._session.request(
@@ -48,7 +48,7 @@ class WakeHubClient:
                 f"{self._url}{path}",
                 headers={"Authorization": f"Bearer {self._token}", "Accept": "application/json"},
                 json=body,
-                timeout=ClientTimeout(total=30),
+                timeout=ClientTimeout(total=timeout),
             ) as response:
                 if response.status == 401:
                     raise WakeHubAuthError

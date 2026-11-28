@@ -40,10 +40,12 @@ class WakeHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         try:
             return await _load(self.client, self.kinds())
-        except WakeHubAuthError as exc:
-            raise ConfigEntryAuthFailed("Wake Hub rejected the access token") from exc
-        except WakeHubConnectionError as exc:
-            raise UpdateFailed("Wake Hub did not answer") from exc
+        except WakeHubAuthError:
+            raise ConfigEntryAuthFailed("Wake Hub rejected the access token") from None
+        except WakeHubConnectionError:
+            raise UpdateFailed("Wake Hub did not answer") from None
+        except WakeHubError as exc:
+            raise UpdateFailed(str(exc)) from None
 
 
 async def _load(client: WakeHubClient, kinds: set[str]) -> dict[str, Any]:
@@ -78,7 +80,10 @@ async def _load(client: WakeHubClient, kinds: set[str]) -> dict[str, Any]:
         async def outlets(pdu: dict[str, Any]) -> None:
             try:
                 live = await client.get(f"/api/v1/pdus/{pdu['id']}/outlets")
-            except WakeHubError:
+            except WakeHubAuthError:
+                raise
+            except (WakeHubError, WakeHubConnectionError):
+                # One PDU that does not answer leaves the other entities in place.
                 _LOGGER.debug("PDU %s outlets were not read", pdu["id"])
                 return
             for outlet in (live or {}).get("outlets") or []:
@@ -117,7 +122,8 @@ async def _each(client: WakeHubClient, records: list[dict[str, Any]], path: str)
             return record_id, await client.get(path.format(id=record_id))
         except WakeHubAuthError:
             raise
-        except WakeHubError:
+        except (WakeHubError, WakeHubConnectionError):
+            # One offline record stays unknown. The rest of the poll still applies.
             _LOGGER.debug("Wake Hub status %s was not read", path.format(id=record_id))
             return record_id, None
 

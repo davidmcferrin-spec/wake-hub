@@ -35,6 +35,17 @@ async def test_config_flow_rejects_a_bad_token(hass, aioclient_mock, enable_cust
     assert result["errors"]["base"] == "invalid_auth"
 
 
+async def test_config_flow_rejects_a_url_that_is_not_http(hass, aioclient_mock, enable_custom_integrations):
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"url": "ftp://hub.example/wake", "token": TOKEN},
+    )
+    assert result["type"] == "form"
+    assert result["errors"]["base"] == "invalid_url"
+    assert aioclient_mock.mock_calls == []
+
+
 async def test_config_flow_reports_when_wake_hub_is_down(hass, aioclient_mock, enable_custom_integrations):
     aioclient_mock.get(f"{BASE}/api/v1/devices", exc=ClientError)
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
