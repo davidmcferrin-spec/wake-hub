@@ -523,6 +523,16 @@ window.hardwareControls = function (kind, item, full) {
       </div>`;
   }
   if (kind === "plug") {
+    const log = item.power_log || {};
+    const meter = typeof meterDetail === "function" ? meterDetail({
+      firmware: item.firmware,
+      firmware_id: item.firmware_id,
+      firmware_status: item.kind === "shelly" ? (item.firmware_status || "unread") : "",
+      history: (log.points || []).map((point) => ({ watts: point.mean_w })),
+      rollups: log.rollups || [],
+      log_minutes: log.minutes,
+      log_hours: log.hours,
+    }) : "";
     const more = full ? `
         <button type="button" class="ghost" data-cap="plug_status" data-fields="" data-id="${id}">Read status</button>
         <button type="button" class="ghost" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="toggle">Toggle</button>
@@ -530,9 +540,11 @@ window.hardwareControls = function (kind, item, full) {
         <button type="button" class="ghost" data-cap="plug_status" data-fields="" data-id="${id}">Status</button>`;
     return `
       ${statusPill(`plug-${id}`, "Checking")}
+      <div id="plug-log-${id}">${meter}</div>
       <div class="row-actions">
         <button type="button" class="primary" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="on">On</button>
         <button type="button" class="danger" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="off">Off</button>
+        <button type="button" class="ghost" data-cap="plug_power_log" data-fields="fine_limit,rollup_limit" data-id="${id}">Power log</button>
         ${more}
       </div>`;
   }
@@ -1012,7 +1024,7 @@ function jetVerb(action) {
 window.handlePowerCap = async function handlePowerCap(button) {
   const cap = button.dataset.cap;
   const id = Number(button.dataset.id);
-  const known = ["scan_results", "add_from_scan", "delete_scan", "clear_scans", "rescan", "list_pdu_outlets", "set_pdu_outlet", "update_pdu_outlet", "refresh_pdu_outlet_names", "pdu_name_diagnostics", "update_pdu", "remove_pdu", "amt_power_state", "amt_power", "update_amt", "remove_amt", "jetkvm_status", "jetkvm_power", "update_jetkvm", "remove_jetkvm", "plug_status", "plug_power", "update_plug", "remove_plug", "ups_status", "ups_action", "update_ups", "remove_ups", "roku_status", "roku_power", "update_roku", "remove_roku", "samsung_status", "samsung_power", "samsung_pair", "samsung_key", "update_samsung", "remove_samsung", "list_metrics"];
+  const known = ["scan_results", "add_from_scan", "delete_scan", "clear_scans", "rescan", "list_pdu_outlets", "set_pdu_outlet", "update_pdu_outlet", "refresh_pdu_outlet_names", "pdu_name_diagnostics", "update_pdu", "remove_pdu", "amt_power_state", "amt_power", "update_amt", "remove_amt", "jetkvm_status", "jetkvm_power", "update_jetkvm", "remove_jetkvm", "plug_status", "plug_power", "plug_power_log", "update_plug", "remove_plug", "ups_status", "ups_action", "update_ups", "remove_ups", "roku_status", "roku_power", "update_roku", "remove_roku", "samsung_status", "samsung_power", "samsung_pair", "samsung_key", "update_samsung", "remove_samsung", "list_metrics"];
   if (!known.includes(cap)) return false;
   try {
     if (cap === "scan_results") {
@@ -1129,6 +1141,24 @@ window.handlePowerCap = async function handlePowerCap(button) {
       const destructive = action === "power-long" || action === "reset" || action === "dc-off";
       if (destructive && !window.confirm(`${jetVerb(action)} ${hardwareName("jetkvm", id, "JetKVM")} via JetKVM?`)) return true;
       await api("POST", `/api/v1/jetkvm/${id}/power`, { action, confirm: destructive, extension: button.dataset.extension || "auto" });
+    } else if (cap === "plug_power_log") {
+      const data = await api("GET", `/api/v1/plugs/${id}/power-log`);
+      const slot = document.getElementById(`plug-log-${id}`);
+      if (slot && typeof meterDetail === "function") {
+        const plug = (state.power && state.power.plugs || []).find((row) => row.id === id);
+        slot.innerHTML = meterDetail({
+          firmware: plug && plug.firmware,
+          firmware_id: plug && plug.firmware_id,
+          firmware_status: plug && plug.kind === "shelly" ? (plug.firmware_status || "unread") : "",
+          history: (data.points || []).map((point) => ({ watts: point.mean_w })),
+          rollups: data.rollups || [],
+          log_minutes: data.minutes,
+          log_hours: data.hours,
+        });
+      }
+      const latest = (data.points || []).slice(-1)[0];
+      showBanner(latest ? `Power log ${latest.mean_w} W` : "No power log yet");
+      return true;
     } else if (cap === "plug_status") {
       const data = await api("GET", `/api/v1/plugs/${id}/status`);
       const pill = document.querySelector(`[data-live-status="plug-${id}"]`);
@@ -1357,6 +1387,7 @@ window.CONTROL_HANDLERS = {
   remove_plug(el) { return window.handlePowerCap(el); },
   plug_status(el) { return window.handlePowerCap(el); },
   plug_power(el) { return window.handlePowerCap(el); },
+  plug_power_log(el) { return window.handlePowerCap(el); },
   list_ups() { return show("power"); },
   add_ups() { return show("power"); },
   update_ups(el) { return window.handlePowerCap(el); },

@@ -799,6 +799,9 @@ def public_settings(hub: Hub) -> dict[str, Any]:
         "cors_origins": hub.cors_origins(),
         "metrics_poll_seconds": int(hub.setting("metrics_poll_seconds", "60") or 60),
         "metrics_retention_days": int(hub.setting("metrics_retention_days", "30") or 30),
+        "power_fine_minutes": int(hub.setting("power_fine_minutes", "5") or 5),
+        "power_fine_days": int(hub.setting("power_fine_days", "90") or 90),
+        "power_rollup_hours": int(hub.setting("power_rollup_hours", "3") or 3),
         "session_days": int(hub.setting("session_days", "30") or 30),
         "scan_keep": int(hub.setting("scan_keep", "0") or 0),
         "scan_keep_days": int(hub.setting("scan_keep_days", "0") or 0),
@@ -856,6 +859,21 @@ def update_settings(hub: Hub, payload: dict[str, Any]) -> dict[str, Any]:
         if days < 1 or days > 3650:
             raise WakeHubError("metrics retention must be between 1 and 3650 days")
         hub._write_setting("metrics_retention_days", str(days))
+    if payload.get("power_fine_minutes") is not None:
+        minutes = int(payload["power_fine_minutes"])
+        if minutes < 1 or minutes > 60:
+            raise WakeHubError("power log step must be between 1 and 60 minutes")
+        hub._write_setting("power_fine_minutes", str(minutes))
+    if payload.get("power_fine_days") is not None:
+        days = int(payload["power_fine_days"])
+        if days < 1 or days > 3650:
+            raise WakeHubError("power log must be kept between 1 and 3650 days")
+        hub._write_setting("power_fine_days", str(days))
+    if payload.get("power_rollup_hours") is not None:
+        hours = int(payload["power_rollup_hours"])
+        if hours not in {1, 2, 3, 4, 6, 8, 12, 24}:
+            raise WakeHubError("power rollup must split a day into equal hours")
+        hub._write_setting("power_rollup_hours", str(hours))
     if payload.get("session_days") is not None:
         days = int(payload["session_days"])
         if days < 1 or days > 365:

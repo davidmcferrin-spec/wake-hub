@@ -24,13 +24,32 @@ def parse_switch_status(payload: dict) -> dict:
     }
 
 
+def _text(value) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return ""
+
+
+def parse_firmware(payload: dict) -> dict:
+    # Gen2+ puts the version on GET /shelly and Shelly.GetDeviceInfo. Sys.GetStatus does not.
+    data = payload.get("result", payload) if isinstance(payload, dict) else {}
+    if not isinstance(data, dict):
+        data = {}
+    return {"firmware": _text(data.get("ver")), "firmware_id": _text(data.get("fw_id"))}
+
+
 def parse_shelly_info(payload: dict) -> dict:
+    reported = parse_firmware(payload)
     return {
         "model": payload.get("model") or payload.get("app") or "",
         "generation": payload.get("gen"),
         "mac": payload.get("mac") or "",
         "auth_required": bool(payload.get("auth_en")),
         "name": payload.get("name") or "",
+        "firmware": reported["firmware"],
+        "firmware_id": reported["firmware_id"],
     }
 
 
@@ -66,6 +85,17 @@ class ShellyClient:
 
     def info(self) -> dict:
         return parse_shelly_info(self._json("GET", "/shelly", None))
+
+    def firmware(self) -> dict:
+        info = self.info()
+        reported = {"firmware": info.get("firmware") or "", "firmware_id": info.get("firmware_id") or ""}
+        if reported["firmware"] or reported["firmware_id"]:
+            return reported
+        try:
+            extra = parse_firmware(self._rpc("Shelly.GetDeviceInfo", {}))
+        except UpstreamError:
+            return reported
+        return extra
 
     def status(self) -> dict:
         return parse_switch_status(self._rpc("Switch.GetStatus", {"id": self.switch_id}))

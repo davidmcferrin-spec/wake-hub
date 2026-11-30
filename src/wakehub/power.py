@@ -605,6 +605,14 @@ def plug_status(hub: Hub, plug_id: int) -> dict[str, Any]:
     status["plug_id"] = plug_id
     status["kind"] = row["kind"]
     status["name"] = row["name"]
+    if row["kind"] == "shelly":
+        from wakehub.metrics import _plug_firmware, remember_firmware
+
+        try:
+            remember_firmware(hub, plug_id, client.firmware())
+        except Exception:
+            remember_firmware(hub, plug_id, None)
+        status.update(_plug_firmware(hub, plug_id))
     return status
 
 

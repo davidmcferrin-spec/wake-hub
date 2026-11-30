@@ -32,6 +32,9 @@ class Hub:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         settings.config_dir.mkdir(parents=True, exist_ok=True)
         self.db = connect(settings.data_dir / "wakehub.sqlite3")
+        from wakehub.metrics import backfill_power_buckets
+
+        backfill_power_buckets(self)
         self.cipher = load_cipher(settings.config_dir, settings.secret_key)
         self.token = self._load_or_create_token()
         self._ensure_cors_default()

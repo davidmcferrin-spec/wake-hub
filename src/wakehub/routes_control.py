@@ -40,7 +40,7 @@ from wakehub.endpoints import (
     update_ups,
 )
 from wakehub.hub import get_hub
-from wakehub.metrics import device_metrics, query_metrics
+from wakehub.metrics import device_metrics, power_log, query_metrics
 from wakehub.power import (
     amt_power,
     amt_state,
@@ -546,6 +546,17 @@ def control_router() -> APIRouter:
     @router.get("/plugs/{plug_id}/status", tags=["plugs"])
     def one_plug(plug_id: int) -> dict[str, Any]:
         return plug_status(get_hub(), plug_id)
+
+    @router.get("/plugs/{plug_id}/power-log", tags=["plugs"])
+    def plug_power_log(
+        plug_id: int,
+        fine_limit: int = Query(default=36, ge=1, le=2000),
+        rollup_limit: int = Query(default=16, ge=1, le=2000),
+    ) -> dict[str, Any]:
+        from wakehub.endpoints import _row
+
+        _row(get_hub(), "plug", plug_id)
+        return power_log(get_hub(), "plug", plug_id, fine_limit=fine_limit, rollup_limit=rollup_limit)
 
     @router.post("/plugs/{plug_id}/power", tags=["plugs"])
     def plug_switch(plug_id: int, body: PlugPowerIn, request: Request) -> dict[str, Any]:

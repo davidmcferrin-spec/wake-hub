@@ -169,6 +169,32 @@ CREATE TABLE IF NOT EXISTS metric_samples (
 
 CREATE INDEX IF NOT EXISTS metric_lookup ON metric_samples (source_kind, source_id, recorded_at);
 
+CREATE TABLE IF NOT EXISTS power_buckets (
+    id INTEGER PRIMARY KEY,
+    source_kind TEXT NOT NULL,
+    source_id INTEGER NOT NULL,
+    device_id INTEGER,
+    bucket_start TEXT NOT NULL,
+    power_w REAL NOT NULL,
+    high_w REAL NOT NULL,
+    samples INTEGER NOT NULL,
+    UNIQUE (source_kind, source_id, bucket_start)
+);
+
+CREATE INDEX IF NOT EXISTS power_buckets_start ON power_buckets (bucket_start);
+
+CREATE TABLE IF NOT EXISTS power_rollups (
+    id INTEGER PRIMARY KEY,
+    source_kind TEXT NOT NULL,
+    source_id INTEGER NOT NULL,
+    device_id INTEGER,
+    window_start TEXT NOT NULL,
+    mean_w REAL NOT NULL,
+    high_w REAL NOT NULL,
+    samples INTEGER NOT NULL,
+    UNIQUE (source_kind, source_id, window_start)
+);
+
 CREATE TABLE IF NOT EXISTS ui_sessions (
     id INTEGER PRIMARY KEY,
     token_hash TEXT NOT NULL,
@@ -262,6 +288,10 @@ def connect(path: Path) -> sqlite3.Connection:
     _ensure_column(conn, "pdus", "device_outlet_names", "TEXT NOT NULL DEFAULT '{}'")
     _ensure_column(conn, "pdus", "outlet_names_error", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "plugs", "insecure_tls", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "plugs", "firmware", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "plugs", "firmware_id", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "plugs", "firmware_status", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "plugs", "firmware_at", "TEXT")
     _ensure_column(conn, "jetkvm_endpoints", "extension", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jetkvm_endpoints", "poll_metrics", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "jetkvm_endpoints", "username", "TEXT NOT NULL DEFAULT ''")

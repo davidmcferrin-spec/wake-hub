@@ -164,9 +164,20 @@ def public_plug(row) -> dict[str, Any]:
         "credential_profile_id": row["credential_profile_id"],
         "device_id": row["device_id"],
         "tags": _stored_tags(row),
+        "firmware": row["firmware"] or "",
+        "firmware_id": row["firmware_id"] or "",
+        "firmware_status": (row["firmware_status"] or "unread") if row["kind"] == "shelly" else "",
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
+
+
+def present_plug(hub: Hub, row) -> dict[str, Any]:
+    from wakehub.metrics import power_log
+
+    item = public_plug(row)
+    item["power_log"] = power_log(hub, "plug", row["id"])
+    return item
 
 
 def public_ups(row) -> dict[str, Any]:
@@ -706,7 +717,7 @@ def jetkvm_client(hub: Hub, jetkvm_id: int, rpc=None) -> tuple[Any, JetKvmClient
 
 
 def list_plugs(hub: Hub) -> list[dict[str, Any]]:
-    return [public_plug(row) for row in hub.query("SELECT * FROM plugs ORDER BY name COLLATE NOCASE")]
+    return [present_plug(hub, row) for row in hub.query("SELECT * FROM plugs ORDER BY name COLLATE NOCASE")]
 
 
 def add_plug(hub: Hub, payload: dict[str, Any]) -> dict[str, Any]:
@@ -756,7 +767,7 @@ def add_plug(hub: Hub, payload: dict[str, Any]) -> dict[str, Any]:
     bind_identity(hub, "plug", item_id, fields["host"])
     remember_profile(hub, "plugs", item_id, payload)
     _apply_tags(hub, "plugs", item_id, payload)
-    return public_plug(_row(hub, "plug", item_id))
+    return present_plug(hub, _row(hub, "plug", item_id))
 
 
 def update_plug(hub: Hub, plug_id: int, payload: dict[str, Any]) -> dict[str, Any]:
@@ -791,7 +802,7 @@ def update_plug(hub: Hub, plug_id: int, payload: dict[str, Any]) -> dict[str, An
     bind_identity(hub, "plug", plug_id, host)
     remember_profile(hub, "plugs", plug_id, payload)
     _apply_tags(hub, "plugs", plug_id, payload)
-    return public_plug(_row(hub, "plug", plug_id))
+    return present_plug(hub, _row(hub, "plug", plug_id))
 
 
 def remove_plug(hub: Hub, plug_id: int) -> None:

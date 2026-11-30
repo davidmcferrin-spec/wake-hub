@@ -186,8 +186,18 @@ def register(server) -> None:
     @server.tool()
     @expose
     def plug_status(plug_id: int) -> dict[str, Any]:
-        """Read a plug's on/off state and any power, voltage or energy the model reports."""
+        """Read a plug's on/off state and any power, voltage or energy the model reports. A Shelly also returns the firmware version when the plug reported one."""
         return actions.plug_status(get_hub(), plug_id)
+
+    @server.tool()
+    @expose
+    def plug_power_log(plug_id: int, fine_limit: int = 36, rollup_limit: int = 16) -> dict[str, Any]:
+        """Read the same power log the device card shows: 5-minute mean and high, and 3-hour mean and high after the fine log rolls up."""
+        from wakehub.endpoints import _row
+        from wakehub.metrics import power_log
+
+        _row(get_hub(), "plug", plug_id)
+        return power_log(get_hub(), "plug", plug_id, fine_limit=fine_limit, rollup_limit=rollup_limit)
 
     @server.tool()
     @expose

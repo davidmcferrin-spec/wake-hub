@@ -76,6 +76,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability("update_plug", "Edit a plug", "PATCH", "/api/v1/plugs/{plug_id}", "update_plug"),
     Capability("remove_plug", "Remove a plug", "DELETE", "/api/v1/plugs/{plug_id}", "remove_plug"),
     Capability("plug_status", "Read plug state and energy", "GET", "/api/v1/plugs/{plug_id}/status", "plug_status"),
+    Capability("plug_power_log", "Read a plug's 5-minute power log and 3-hour rollups", "GET", "/api/v1/plugs/{plug_id}/power-log", "plug_power_log"),
     Capability("plug_power", "Switch a plug", "POST", "/api/v1/plugs/{plug_id}/power", "plug_power"),
     Capability("list_ups", "List CyberPower UPS cards", "GET", "/api/v1/ups", "list_ups"),
     Capability("add_ups", "Add a CyberPower UPS card", "POST", "/api/v1/ups", "add_ups"),
