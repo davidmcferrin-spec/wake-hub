@@ -88,6 +88,31 @@ async function api(method, path, body) {
   return data;
 }
 
+function firmwareLine(source) {
+  if (!source || !source.firmware_status) return "";
+  if (source.firmware_status === "reported") {
+    const text = source.firmware || source.firmware_id;
+    return `<p class="meta">Firmware ${escapeHtml(text)}</p>`;
+  }
+  if (source.firmware_status === "missing") return `<p class="meta">Firmware not reported</p>`;
+  if (source.firmware_status === "error") return `<p class="meta">Firmware could not be read</p>`;
+  return `<p class="meta">Firmware not read yet</p>`;
+}
+
+function meterDetail(source) {
+  if (!source) return "";
+  const history = source.history || source.points || [];
+  const rollups = source.rollups || [];
+  const minutes = source.log_minutes || source.minutes || 5;
+  const last = rollups.length ? rollups[rollups.length - 1] : null;
+  const hours = (last && last.hours) || source.log_hours || source.hours || 3;
+  const series = history.slice().reverse().map((point) => ({ value: point.watts != null ? point.watts : point.mean_w })).filter((row) => row.value != null);
+  const chart = series.length && typeof sparkline === "function" ? sparkline(series) : "";
+  const roll = last ? `<p class="meta">${hours} h mean ${last.mean_w != null ? last.mean_w : last.watts} W · high ${last.high_w} W</p>` : "";
+  const fine = series.length ? `<p class="sub">${minutes} min</p>` : "";
+  return `${firmwareLine(source)}${fine}${chart}${roll}`;
+}
+
 function powerBlock(device) {
   const power = device.power;
   if (!power || !power.metered) return "";
@@ -95,11 +120,10 @@ function powerBlock(device) {
   if (power.watts != null) bits.push(`${power.watts} W`);
   if (power.current_a != null) bits.push(`${power.current_a} A`);
   if (power.energy_wh != null) bits.push(`${power.energy_wh} Wh`);
-  if (!bits.length) return "";
-  const history = power.history || [];
-  const series = history.slice().reverse().map((point) => ({ value: point.watts != null ? point.watts : point.current_a })).filter((row) => row.value != null);
-  const chart = series.length && typeof sparkline === "function" ? sparkline(series) : "";
-  return `<p class="meta">${escapeHtml(bits.join(" · "))}</p>${chart}`;
+  const readings = bits.length ? `<p class="meta">${escapeHtml(bits.join(" · "))}</p>` : "";
+  const detail = meterDetail(power);
+  if (!readings && !detail) return "";
+  return `${readings}${detail}`;
 }
 
 function deviceLinks(device) {
@@ -857,6 +881,7 @@ function renderDevices() {
         <article class="card detail">
           <header class="card-head"><h2>${escapeHtml(device.name)}</h2>${pill(device)}</header>
           <p class="meta">${escapeHtml(device.host || "no host")} · ${escapeHtml(device.mac || "no MAC")}</p>
+          ${powerBlock(device)}
           ${tagChips(device.tags)}
           <div class="row-actions actions">
             ${actionButton(device, "on", "Wake", "primary")}
@@ -869,8 +894,6 @@ function renderDevices() {
           <ol>${methods}</ol>
           <h3>Linked outlets</h3>
           ${deviceLinks(device) || `<p class="sub">No outlet is linked.</p>`}
-          <h3>Power history</h3>
-          <div id="power-history"><p class="sub">Loading samples.</p></div>
           <div class="row-actions">
             <button type="button" class="sr-only" data-cap="wake_device" data-fields="method,timeout" data-id="${device.id}">Send magic packet</button>
             <button type="button" class="ghost" data-cap="device_status" data-fields="" data-id="${device.id}">Status</button>
@@ -878,14 +901,6 @@ function renderDevices() {
             <button type="button" class="ghost" data-cap="set_device_enabled" data-fields="enabled" data-id="${device.id}" data-enabled="${device.enabled ? "0" : "1"}">${device.enabled ? "Disable" : "Enable"}</button>
           </div>
         </article>`;
-      api("GET", `/api/v1/devices/${device.id}/metrics?limit=40`).then((rows) => {
-        const slot = $("power-history");
-        if (!slot) return;
-        slot.innerHTML = rows.length && typeof sparkline === "function" ? sparkline(rows.map((row) => ({ value: row.watts || row.value || 0 }))) : `<p class="sub">No samples yet.</p>`;
-      }).catch(() => {
-        const slot = $("power-history");
-        if (slot) slot.innerHTML = `<p class="sub">No samples yet.</p>`;
-      });
       return;
     }
   }
@@ -1072,8 +1087,20 @@ function renderSettings() {
           <input id="poll" name="metrics_poll_seconds" type="number" value="${settings.metrics_poll_seconds || 60}">
         </div>
         <div>
-          <label for="retention">Keep power history (days)</label>
+          <label for="retention">Keep other meter readings (days)</label>
           <input id="retention" name="metrics_retention_days" type="number" value="${settings.metrics_retention_days || 30}">
+        </div>
+        <div>
+          <label for="power-fine-minutes">Plug power log step (minutes)</label>
+          <input id="power-fine-minutes" name="power_fine_minutes" type="number" min="1" max="60" value="${settings.power_fine_minutes || 5}">
+        </div>
+        <div>
+          <label for="power-fine-days">Keep that plug power log (days)</label>
+          <input id="power-fine-days" name="power_fine_days" type="number" min="1" max="3650" value="${settings.power_fine_days || 90}">
+        </div>
+        <div>
+          <label for="power-rollup-hours">Then keep a high and mean (1, 2, 3, 4, 6, 8, 12, or 24 hours)</label>
+          <input id="power-rollup-hours" name="power_rollup_hours" type="number" min="1" max="24" value="${settings.power_rollup_hours || 3}">
         </div>
         <div>
           <label for="scan-keep">Keep the last N scans (0 keeps all)</label>
@@ -1086,7 +1113,7 @@ function renderSettings() {
       </div>
       <label class="check"><input type="checkbox" name="clear_ui_password"> Remove the sign-in password</label>
       <div class="row-actions">
-        <button type="submit" data-cap="update_settings" data-fields="clear_ui_password,cors_origins,default_wake_timeout,metrics_poll_seconds,metrics_retention_days,scan_keep,scan_keep_days,session_days,ui_password">Save settings</button>
+        <button type="submit" data-cap="update_settings" data-fields="clear_ui_password,cors_origins,default_wake_timeout,metrics_poll_seconds,metrics_retention_days,power_fine_days,power_fine_minutes,power_rollup_hours,scan_keep,scan_keep_days,session_days,ui_password">Save settings</button>
         <button type="button" class="ghost" data-cap="ui_logout" data-fields="">Sign out</button>
       </div>
     </form>`;
@@ -1725,6 +1752,9 @@ async function onSubmit(event) {
       clear_ui_password: Boolean(form.elements.clear_ui_password.checked),
       metrics_poll_seconds: Number(data.metrics_poll_seconds || 60),
       metrics_retention_days: Number(data.metrics_retention_days || 30),
+      power_fine_minutes: Number(data.power_fine_minutes || 5),
+      power_fine_days: Number(data.power_fine_days || 90),
+      power_rollup_hours: Number(data.power_rollup_hours || 3),
       session_days: Number(data.session_days || 30),
       scan_keep: Number(data.scan_keep || 0),
       scan_keep_days: Number(data.scan_keep_days || 0),

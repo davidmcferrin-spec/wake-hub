@@ -127,6 +127,9 @@ class SettingsIn(BaseModel):
     cors_origins: list[str] | None = None
     metrics_poll_seconds: int | None = None
     metrics_retention_days: int | None = None
+    power_fine_minutes: int | None = None
+    power_fine_days: int | None = None
+    power_rollup_hours: int | None = None
     session_days: int | None = None
     scan_keep: int | None = None
     scan_keep_days: int | None = None

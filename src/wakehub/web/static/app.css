@@ -457,7 +457,7 @@ body:has(.more .menu:not(.hidden)) .banner {
 
 .card h2 { margin: 0; font-size: 1.15rem; letter-spacing: -0.02em; }
 
-.meta, .sub { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.meta, .sub { margin: 0; color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
 
 .tags { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 

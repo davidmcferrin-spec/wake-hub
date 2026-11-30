@@ -169,6 +169,33 @@ CREATE TABLE IF NOT EXISTS metric_samples (
 
 CREATE INDEX IF NOT EXISTS metric_lookup ON metric_samples (source_kind, source_id, recorded_at);
 
+CREATE TABLE IF NOT EXISTS power_buckets (
+    id INTEGER PRIMARY KEY,
+    source_kind TEXT NOT NULL,
+    source_id INTEGER NOT NULL,
+    device_id INTEGER,
+    bucket_start TEXT NOT NULL,
+    power_w REAL NOT NULL,
+    high_w REAL NOT NULL,
+    samples INTEGER NOT NULL,
+    UNIQUE (source_kind, source_id, bucket_start)
+);
+
+CREATE INDEX IF NOT EXISTS power_buckets_start ON power_buckets (bucket_start);
+
+CREATE TABLE IF NOT EXISTS power_rollups (
+    id INTEGER PRIMARY KEY,
+    source_kind TEXT NOT NULL,
+    source_id INTEGER NOT NULL,
+    device_id INTEGER,
+    window_start TEXT NOT NULL,
+    window_hours INTEGER NOT NULL DEFAULT 3,
+    mean_w REAL NOT NULL,
+    high_w REAL NOT NULL,
+    samples INTEGER NOT NULL,
+    UNIQUE (source_kind, source_id, window_start, window_hours)
+);
+
 CREATE TABLE IF NOT EXISTS ui_sessions (
     id INTEGER PRIMARY KEY,
     token_hash TEXT NOT NULL,
@@ -251,6 +278,37 @@ def _backfill_salvo_slugs(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS salvos_slug ON salvos (slug)")
 
 
+def _migrate_power_rollups(conn: sqlite3.Connection) -> None:
+    have = {row[1] for row in conn.execute("PRAGMA table_info(power_rollups)")}
+    if not have or "window_hours" in have:
+        return
+    # Rows written before this column used the 3-hour setting. Keep that alignment.
+    conn.execute(
+        """
+        CREATE TABLE power_rollups_v2 (
+            id INTEGER PRIMARY KEY,
+            source_kind TEXT NOT NULL,
+            source_id INTEGER NOT NULL,
+            device_id INTEGER,
+            window_start TEXT NOT NULL,
+            window_hours INTEGER NOT NULL DEFAULT 3,
+            mean_w REAL NOT NULL,
+            high_w REAL NOT NULL,
+            samples INTEGER NOT NULL,
+            UNIQUE (source_kind, source_id, window_start, window_hours)
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO power_rollups_v2 (source_kind, source_id, device_id, window_start, window_hours, mean_w, high_w, samples)
+        SELECT source_kind, source_id, device_id, window_start, 3, mean_w, high_w, samples FROM power_rollups
+        """
+    )
+    conn.execute("DROP TABLE power_rollups")
+    conn.execute("ALTER TABLE power_rollups_v2 RENAME TO power_rollups")
+
+
 def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, check_same_thread=False)
@@ -258,10 +316,15 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    _migrate_power_rollups(conn)
     _ensure_column(conn, "pdus", "insecure_tls", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "pdus", "device_outlet_names", "TEXT NOT NULL DEFAULT '{}'")
     _ensure_column(conn, "pdus", "outlet_names_error", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "plugs", "insecure_tls", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "plugs", "firmware", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "plugs", "firmware_id", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "plugs", "firmware_status", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "plugs", "firmware_at", "TEXT")
     _ensure_column(conn, "jetkvm_endpoints", "extension", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jetkvm_endpoints", "poll_metrics", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "jetkvm_endpoints", "username", "TEXT NOT NULL DEFAULT ''")

@@ -7,6 +7,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from wakehub.errors import WakeHubError
 from wakehub.hub import Hub
 from wakehub.inventory import utcnow
 
@@ -15,6 +16,7 @@ log = logging.getLogger("wakehub.metrics")
 
 def record(hub: Hub, source_kind: str, source_id: int, device_id: int | None, samples: list[tuple[str, float, str]]) -> None:
     now = utcnow()
+    kept = [(metric, value, unit) for metric, value, unit in samples if value is not None]
     hub.write_many(
         [
             (
@@ -24,10 +26,12 @@ def record(hub: Hub, source_kind: str, source_id: int, device_id: int | None, sa
                 """,
                 (now, source_kind, source_id, device_id, metric, float(value), unit),
             )
-            for metric, value, unit in samples
-            if value is not None
+            for metric, value, unit in kept
         ]
     )
+    for metric, value, _unit in kept:
+        if metric == "power_w":
+            note_power(hub, source_kind, source_id, device_id, float(value), when=now)
 
 
 def query_metrics(
@@ -139,10 +143,16 @@ def _endpoint_name(hub: Hub, table: str, item_id: int) -> str:
 
 
 def _pack(hub: Hub, kind: str, source_id: int, source_kind_label: str, name: str, label: str) -> dict[str, Any]:
-    history = _history(hub, kind, source_id)
-    latest = history[-1] if history else {}
-    reported = bool(history)
-    return {
+    raw = _history(hub, kind, source_id)
+    latest = raw[-1] if raw else {}
+    history = raw
+    rollups: list[dict[str, Any]] = []
+    if kind == "plug":
+        fine, rollups = plug_series(hub, source_id)
+        if fine:
+            history = fine
+    reported = bool(raw or history)
+    packed = {
         "metered": True,
         "source": {"kind": kind, "id": source_id, "name": name, "label": label, "kind_label": source_kind_label},
         "watts": latest.get("watts"),
@@ -150,8 +160,14 @@ def _pack(hub: Hub, kind: str, source_id: int, source_kind_label: str, name: str
         "energy_wh": latest.get("energy_wh"),
         "recorded_at": latest.get("recorded_at"),
         "history": history,
+        "rollups": rollups,
+        "log_minutes": _fine_minutes(hub),
+        "log_hours": _rollup_hours(hub),
         "message": "" if reported else f"{label} has not reported yet.",
     }
+    if kind == "plug":
+        packed.update(_plug_firmware(hub, source_id))
+    return packed
 
 
 def _history(hub: Hub, kind: str, source_id: int, limit: int = 24) -> list[dict[str, Any]]:
@@ -221,6 +237,7 @@ def collect_once(hub: Hub) -> int:
     written += _collect_jetkvm(hub)
     if hub.stopping():
         return written
+    roll_power(hub)
     _purge(hub)
     return written
 
@@ -264,6 +281,8 @@ def _collect_plugs(hub: Hub) -> int:
                 samples.append((metric, status[metric], unit))
         record(hub, "plug", plug["id"], plug.get("device_id"), samples)
         count += len(samples)
+        if plug.get("kind") == "shelly":
+            _refresh_shelly_firmware(hub, plug["id"], client)
     return count
 
 
@@ -325,7 +344,344 @@ def _purge(hub: Hub) -> None:
 
     days = public_settings(hub)["metrics_retention_days"]
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+    # 3-hour rollups are kept on purpose. This statement only names metric_samples.
     hub.write("DELETE FROM metric_samples WHERE recorded_at < ?", (cutoff,))
+
+
+def _fine_minutes(hub: Hub) -> int:
+    return max(1, int(hub.setting("power_fine_minutes", "5") or 5))
+
+
+def _fine_days(hub: Hub) -> int:
+    return max(1, int(hub.setting("power_fine_days", "90") or 90))
+
+
+def _rollup_hours(hub: Hub) -> int:
+    return max(1, int(hub.setting("power_rollup_hours", "3") or 3))
+
+
+def _parse_stamp(stamp: str) -> datetime:
+    when = datetime.fromisoformat(stamp)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when.astimezone(timezone.utc)
+
+
+def align_minutes(stamp: str, minutes: int) -> str:
+    when = _parse_stamp(stamp).replace(second=0, microsecond=0)
+    minute = (when.minute // minutes) * minutes
+    return when.replace(minute=minute).isoformat()
+
+
+def align_hours(stamp: str, hours: int) -> str:
+    when = _parse_stamp(stamp).replace(minute=0, second=0, microsecond=0)
+    hour = (when.hour // hours) * hours
+    return when.replace(hour=hour).isoformat()
+
+
+def note_power(
+    hub: Hub,
+    source_kind: str,
+    source_id: int,
+    device_id: int | None,
+    watts: float,
+    *,
+    when: str | None = None,
+    minutes: int | None = None,
+) -> None:
+    stamp = when or utcnow()
+    start = align_minutes(stamp, minutes if minutes is not None else _fine_minutes(hub))
+    hub.write(
+        """
+        INSERT INTO power_buckets (source_kind, source_id, device_id, bucket_start, power_w, high_w, samples)
+        VALUES (?, ?, ?, ?, ?, ?, 1)
+        ON CONFLICT(source_kind, source_id, bucket_start) DO UPDATE SET
+            power_w = (power_buckets.power_w * power_buckets.samples + excluded.power_w) / (power_buckets.samples + 1),
+            high_w = MAX(power_buckets.high_w, excluded.high_w),
+            samples = power_buckets.samples + 1,
+            device_id = COALESCE(excluded.device_id, power_buckets.device_id)
+        """,
+        (source_kind, source_id, device_id, start, float(watts), float(watts)),
+    )
+
+
+def roll_power(hub: Hub, *, now: datetime | None = None) -> int:
+    moment = now or datetime.now(timezone.utc)
+    cutoff = (moment - timedelta(days=_fine_days(hub))).replace(microsecond=0).isoformat()
+    hours = _rollup_hours(hub)
+    rows = hub.query(
+        "SELECT * FROM power_buckets WHERE bucket_start < ? ORDER BY bucket_start",
+        (cutoff,),
+    )
+    if not rows:
+        return 0
+    groups: dict[tuple, dict[str, Any]] = {}
+    ids: list[int] = []
+    for row in rows:
+        ids.append(row["id"])
+        start = align_hours(row["bucket_start"], hours)
+        key = (row["source_kind"], row["source_id"], start)
+        slot = groups.get(key)
+        if slot is None:
+            groups[key] = {
+                "device_id": row["device_id"],
+                "total": row["power_w"] * row["samples"],
+                "count": row["samples"],
+                "high": row["high_w"],
+            }
+            continue
+        slot["total"] += row["power_w"] * row["samples"]
+        slot["count"] += row["samples"]
+        slot["high"] = max(slot["high"], row["high_w"])
+        if row["device_id"] is not None:
+            slot["device_id"] = row["device_id"]
+    with hub.transaction():
+        for (kind, source_id, start), slot in groups.items():
+            existing = hub.query_one(
+                """
+                SELECT id, mean_w, high_w, samples FROM power_rollups
+                WHERE source_kind = ? AND source_id = ? AND window_start = ? AND window_hours = ?
+                """,
+                (kind, source_id, start, hours),
+            )
+            if existing:
+                count = existing["samples"] + slot["count"]
+                mean = (existing["mean_w"] * existing["samples"] + slot["total"]) / count
+                high = max(existing["high_w"], slot["high"])
+                hub.write(
+                    "UPDATE power_rollups SET mean_w = ?, high_w = ?, samples = ?, device_id = ? WHERE id = ?",
+                    (mean, high, count, slot["device_id"], existing["id"]),
+                )
+            else:
+                hub.write(
+                    """
+                    INSERT INTO power_rollups (source_kind, source_id, device_id, window_start, window_hours, mean_w, high_w, samples)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (kind, source_id, slot["device_id"], start, hours, slot["total"] / slot["count"], slot["high"], slot["count"]),
+                )
+        marks = ",".join("?" for _ in ids)
+        hub.write(f"DELETE FROM power_buckets WHERE id IN ({marks})", tuple(ids))
+    return len(ids)
+
+
+def plug_series(hub: Hub, plug_id: int, *, fine_limit: int = 36, rollup_limit: int = 16) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    fine_rows = hub.query(
+        """
+        SELECT bucket_start, power_w, high_w FROM power_buckets
+        WHERE source_kind = 'plug' AND source_id = ?
+        ORDER BY bucket_start DESC LIMIT ?
+        """,
+        (plug_id, fine_limit),
+    )
+    roll_rows = hub.query(
+        """
+        SELECT window_start, window_hours, mean_w, high_w FROM power_rollups
+        WHERE source_kind = 'plug' AND source_id = ?
+        ORDER BY window_start DESC LIMIT ?
+        """,
+        (plug_id, rollup_limit),
+    )
+    fine = [
+        {
+            "recorded_at": row["bucket_start"],
+            "watts": _round(row["power_w"]),
+            "high_w": _round(row["high_w"]),
+            "span": "fine",
+            "current_a": None,
+            "energy_wh": None,
+        }
+        for row in reversed(fine_rows)
+    ]
+    rollups = [
+        {
+            "at": row["window_start"],
+            "mean_w": _round(row["mean_w"]),
+            "high_w": _round(row["high_w"]),
+            "hours": row["window_hours"],
+        }
+        for row in reversed(roll_rows)
+    ]
+    return fine, rollups
+
+
+def _utc_bound(value: str | None) -> str | None:
+    if value is None or value == "":
+        return None
+    try:
+        return _parse_stamp(value).isoformat()
+    except ValueError:
+        raise WakeHubError("since and until must be UTC times") from None
+
+
+def _series_page(hub: Hub, sql_head: str, params: list[Any], *, newest_first: bool, limit: int, offset: int) -> list[Any]:
+    order = "DESC" if newest_first else "ASC"
+    rows = hub.query(f"{sql_head} ORDER BY at {order} LIMIT ? OFFSET ?", tuple([*params, limit, offset]))
+    if newest_first:
+        return list(reversed(rows))
+    return rows
+
+
+def power_log(
+    hub: Hub,
+    source_kind: str,
+    source_id: int,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    limit: int = 2000,
+    offset: int = 0,
+) -> dict[str, Any]:
+    # One request can cover the whole 90-day 5-minute log. Offset walks past that.
+    limit = max(1, min(int(limit), 30000))
+    offset = max(0, int(offset))
+    start = _utc_bound(since)
+    end = _utc_bound(until)
+    newest_first = start is None and end is None
+    fine_where = ["source_kind = ?", "source_id = ?"]
+    roll_where = ["source_kind = ?", "source_id = ?"]
+    fine_params: list[Any] = [source_kind, source_id]
+    roll_params: list[Any] = [source_kind, source_id]
+    if start:
+        fine_where.append("bucket_start >= ?")
+        roll_where.append("window_start >= ?")
+        fine_params.append(start)
+        roll_params.append(start)
+    if end:
+        fine_where.append("bucket_start < ?")
+        roll_where.append("window_start < ?")
+        fine_params.append(end)
+        roll_params.append(end)
+    fine_rows = _series_page(
+        hub,
+        "SELECT bucket_start AS at, power_w, high_w FROM power_buckets WHERE " + " AND ".join(fine_where),
+        fine_params,
+        newest_first=newest_first,
+        limit=limit,
+        offset=offset,
+    )
+    roll_rows = _series_page(
+        hub,
+        "SELECT window_start AS at, window_hours, mean_w, high_w FROM power_rollups WHERE " + " AND ".join(roll_where),
+        roll_params,
+        newest_first=newest_first,
+        limit=limit,
+        offset=offset,
+    )
+    return {
+        "source_kind": source_kind,
+        "source_id": source_id,
+        "timezone": "UTC",
+        "since": start,
+        "until": end,
+        "minutes": _fine_minutes(hub),
+        "days": _fine_days(hub),
+        "hours": _rollup_hours(hub),
+        "points": [
+            {"at": row["at"], "mean_w": _round(row["power_w"]), "high_w": _round(row["high_w"])}
+            for row in fine_rows
+        ],
+        "rollups": [
+            {"at": row["at"], "mean_w": _round(row["mean_w"]), "high_w": _round(row["high_w"]), "hours": row["window_hours"]}
+            for row in roll_rows
+        ],
+    }
+
+
+def card_power_log(hub: Hub, plug_id: int) -> dict[str, Any]:
+    fine, rollups = plug_series(hub, plug_id)
+    return {
+        "timezone": "UTC",
+        "minutes": _fine_minutes(hub),
+        "hours": _rollup_hours(hub),
+        "points": [{"at": point["recorded_at"], "mean_w": point["watts"], "high_w": point["high_w"]} for point in fine],
+        "rollups": rollups,
+    }
+
+
+def _plug_firmware(hub: Hub, plug_id: int) -> dict[str, Any]:
+    row = hub.query_one("SELECT kind, firmware, firmware_id, firmware_status FROM plugs WHERE id = ?", (plug_id,))
+    if row is None or row["kind"] != "shelly":
+        return {}
+    return {
+        "firmware": row["firmware"] or "",
+        "firmware_id": row["firmware_id"] or "",
+        "firmware_status": row["firmware_status"] or "unread",
+    }
+
+
+def remember_firmware(hub: Hub, plug_id: int, reported: dict[str, str] | None) -> None:
+    now = utcnow()
+    if reported is None:
+        row = hub.query_one("SELECT firmware_status, firmware_at FROM plugs WHERE id = ?", (plug_id,))
+        if row is None or row["firmware_at"]:
+            return
+        hub.write(
+            "UPDATE plugs SET firmware_status = 'error', firmware_at = ? WHERE id = ?",
+            (now, plug_id),
+        )
+        return
+    version = reported.get("firmware") or ""
+    build = reported.get("firmware_id") or ""
+    status = "reported" if version or build else "missing"
+    hub.write(
+        "UPDATE plugs SET firmware = ?, firmware_id = ?, firmware_status = ?, firmware_at = ? WHERE id = ?",
+        (version, build, status, now, plug_id),
+    )
+
+
+def _refresh_shelly_firmware(hub: Hub, plug_id: int, client) -> None:
+    try:
+        reported = client.firmware()
+    except Exception as exc:
+        log.info("plug %s firmware skipped: %s", plug_id, type(exc).__name__)
+        remember_firmware(hub, plug_id, None)
+        return
+    remember_firmware(hub, plug_id, reported)
+
+
+def backfill_power_buckets(hub: Hub) -> None:
+    if hub.setting("power_buckets_backfill") == "1":
+        return
+    minutes = _fine_minutes(hub)
+    rows = hub.query(
+        """
+        SELECT recorded_at, source_kind, source_id, device_id, value
+        FROM metric_samples WHERE metric = 'power_w'
+        ORDER BY recorded_at, id
+        """
+    )
+    grouped: dict[tuple, dict[str, Any]] = {}
+    for row in rows:
+        start = align_minutes(row["recorded_at"], minutes)
+        key = (row["source_kind"], row["source_id"], start)
+        slot = grouped.get(key)
+        if slot is None:
+            grouped[key] = {"device_id": row["device_id"], "total": row["value"], "count": 1, "high": row["value"]}
+            continue
+        slot["total"] += row["value"]
+        slot["count"] += 1
+        slot["high"] = max(slot["high"], row["value"])
+        if row["device_id"] is not None:
+            slot["device_id"] = row["device_id"]
+    statements = [
+        (
+            """
+            INSERT OR IGNORE INTO power_buckets (source_kind, source_id, device_id, bucket_start, power_w, high_w, samples)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (kind, source_id, slot["device_id"], start, slot["total"] / slot["count"], slot["high"], slot["count"]),
+        )
+        for (kind, source_id, start), slot in grouped.items()
+    ]
+    with hub.transaction():
+        # A bucket that is already stored stays. Raw samples cannot rebuild the 31-90 day log.
+        if statements:
+            hub.write_many(statements)
+        hub.write(
+            "INSERT INTO settings (key, value) VALUES ('power_buckets_backfill', '1') "
+            "ON CONFLICT(key) DO UPDATE SET value = '1'"
+        )
 
 
 def start_poller(hub: Hub) -> threading.Event:
