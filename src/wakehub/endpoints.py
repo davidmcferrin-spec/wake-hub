@@ -173,10 +173,10 @@ def public_plug(row) -> dict[str, Any]:
 
 
 def present_plug(hub: Hub, row) -> dict[str, Any]:
-    from wakehub.metrics import power_log
+    from wakehub.metrics import card_power_log
 
     item = public_plug(row)
-    item["power_log"] = power_log(hub, "plug", row["id"])
+    item["power_log"] = card_power_log(hub, row["id"])
     return item
 
 

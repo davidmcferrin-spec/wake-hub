@@ -544,7 +544,7 @@ window.hardwareControls = function (kind, item, full) {
       <div class="row-actions">
         <button type="button" class="primary" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="on">On</button>
         <button type="button" class="danger" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="off">Off</button>
-        <button type="button" class="ghost" data-cap="plug_power_log" data-fields="fine_limit,rollup_limit" data-id="${id}">Power log</button>
+        <button type="button" class="ghost" data-cap="plug_power_log" data-fields="limit,offset,since,until" data-id="${id}">Power log</button>
         ${more}
       </div>`;
   }
@@ -960,7 +960,7 @@ function sparkline(rows) {
     const y = 48 - ((value - min) / span) * 40;
     return `${x},${y}`;
   }).join(" ");
-  return `<svg viewBox="0 0 240 56" width="240" height="56"><polyline fill="none" stroke="#0e6b4f" stroke-width="2" points="${points}"></polyline></svg>`;
+  return `<svg viewBox="0 0 240 56" width="100%" style="max-width:100%;height:auto;display:block"><polyline fill="none" stroke="#0e6b4f" stroke-width="2" points="${points}"></polyline></svg>`;
 }
 
 function hardwareName(kind, id, fallback) {
@@ -1142,7 +1142,7 @@ window.handlePowerCap = async function handlePowerCap(button) {
       if (destructive && !window.confirm(`${jetVerb(action)} ${hardwareName("jetkvm", id, "JetKVM")} via JetKVM?`)) return true;
       await api("POST", `/api/v1/jetkvm/${id}/power`, { action, confirm: destructive, extension: button.dataset.extension || "auto" });
     } else if (cap === "plug_power_log") {
-      const data = await api("GET", `/api/v1/plugs/${id}/power-log`);
+      const data = await api("GET", `/api/v1/plugs/${id}/power-log?limit=36`);
       const slot = document.getElementById(`plug-log-${id}`);
       if (slot && typeof meterDetail === "function") {
         const plug = (state.power && state.power.plugs || []).find((row) => row.id === id);

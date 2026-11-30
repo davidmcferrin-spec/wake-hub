@@ -95,7 +95,7 @@ function firmwareLine(source) {
     return `<p class="meta">Firmware ${escapeHtml(text)}</p>`;
   }
   if (source.firmware_status === "missing") return `<p class="meta">Firmware not reported</p>`;
-  if (source.firmware_status === "error") return `<p class="meta">Firmware not read</p>`;
+  if (source.firmware_status === "error") return `<p class="meta">Firmware could not be read</p>`;
   return `<p class="meta">Firmware not read yet</p>`;
 }
 
@@ -104,10 +104,10 @@ function meterDetail(source) {
   const history = source.history || source.points || [];
   const rollups = source.rollups || [];
   const minutes = source.log_minutes || source.minutes || 5;
-  const hours = source.log_hours || source.hours || 3;
+  const last = rollups.length ? rollups[rollups.length - 1] : null;
+  const hours = (last && last.hours) || source.log_hours || source.hours || 3;
   const series = history.slice().reverse().map((point) => ({ value: point.watts != null ? point.watts : point.mean_w })).filter((row) => row.value != null);
   const chart = series.length && typeof sparkline === "function" ? sparkline(series) : "";
-  const last = rollups.length ? rollups[rollups.length - 1] : null;
   const roll = last ? `<p class="meta">${hours} h mean ${last.mean_w != null ? last.mean_w : last.watts} W · high ${last.high_w} W</p>` : "";
   const fine = series.length ? `<p class="sub">${minutes} min</p>` : "";
   return `${firmwareLine(source)}${fine}${chart}${roll}`;

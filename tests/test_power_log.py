@@ -160,6 +160,109 @@ def test_devices_card_shows_firmware_and_the_log(live_server, hub):
         browser.close()
 
 
+def test_backfill_keeps_existing_buckets_and_does_not_duplicate(hub):
+    hub._write_setting("power_fine_minutes", "15")
+    hub.write("DELETE FROM settings WHERE key = 'power_buckets_backfill'")
+    hub.write(
+        """
+        INSERT INTO power_buckets (source_kind, source_id, device_id, bucket_start, power_w, high_w, samples)
+        VALUES ('plug', 2, NULL, '2026-11-20T00:00:00+00:00', 99, 99, 4)
+        """
+    )
+    hub.write(
+        """
+        INSERT INTO metric_samples (recorded_at, source_kind, source_id, device_id, metric, value, unit)
+        VALUES ('2026-11-20T00:07:00+00:00', 'plug', 2, NULL, 'power_w', 4, 'W'),
+               ('2026-11-20T00:20:00+00:00', 'plug', 2, NULL, 'power_w', 8, 'W')
+        """
+    )
+    backfill_power_buckets(hub)
+    rows = hub.query("SELECT bucket_start, power_w FROM power_buckets WHERE source_id = 2 ORDER BY bucket_start")
+    assert [(row["bucket_start"], row["power_w"]) for row in rows] == [
+        ("2026-11-20T00:00:00+00:00", 99),
+        ("2026-11-20T00:15:00+00:00", 8),
+    ]
+    hub.write("DELETE FROM settings WHERE key = 'power_buckets_backfill'")
+    backfill_power_buckets(hub)
+    again = hub.query("SELECT bucket_start, power_w FROM power_buckets WHERE source_id = 2 ORDER BY bucket_start")
+    assert [(row["bucket_start"], row["power_w"]) for row in again] == [(row["bucket_start"], row["power_w"]) for row in rows]
+
+
+def test_changing_rollup_hours_keeps_older_windows(hub):
+    hub.write(
+        """
+        INSERT INTO power_rollups (source_kind, source_id, device_id, window_start, window_hours, mean_w, high_w, samples)
+        VALUES ('plug', 6, NULL, '2020-01-01T03:00:00+00:00', 3, 7, 9, 2)
+        """
+    )
+    hub._write_setting("power_rollup_hours", "6")
+    note_power(hub, "plug", 6, None, 11, when="2020-01-01T03:10:00+00:00")
+    roll_power(hub)
+    old = hub.query_one("SELECT mean_w, high_w FROM power_rollups WHERE source_id = 6 AND window_hours = 3")
+    assert old["mean_w"] == 7
+    assert old["high_w"] == 9
+    new = hub.query_one("SELECT window_start, mean_w FROM power_rollups WHERE source_id = 6 AND window_hours = 6")
+    assert new["window_start"].startswith("2020-01-01T00:00:00")
+    assert new["mean_w"] == 11
+
+
+def test_power_log_can_read_past_the_newest_page(client, hub):
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    from wakehub.mcp_server import build_server
+
+    plug = add_plug(hub, {"name": "Lamp", "kind": "shelly", "host": "10.9.9.6"})
+    base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    hub.write_many(
+        [
+            (
+                """
+                INSERT INTO power_buckets (source_kind, source_id, device_id, bucket_start, power_w, high_w, samples)
+                VALUES ('plug', ?, NULL, ?, ?, ?, 1)
+                """,
+                (plug["id"], (base + timedelta(minutes=5 * index)).isoformat(), float(index), float(index)),
+            )
+            for index in range(2001)
+        ]
+    )
+    hub.write(
+        """
+        INSERT INTO power_rollups (source_kind, source_id, device_id, window_start, window_hours, mean_w, high_w, samples)
+        VALUES ('plug', ?, NULL, '2018-06-01T00:00:00+00:00', 3, 4, 50, 8)
+        """,
+        (plug["id"],),
+    )
+    listed = next(item for item in client.get("/api/v1/plugs").json() if item["id"] == plug["id"])
+    assert len(listed["power_log"]["points"]) <= 36
+    newest = client.get(f"/api/v1/plugs/{plug['id']}/power-log", params={"limit": 2000}).json()
+    assert 0 not in {point["mean_w"] for point in newest["points"]}
+    window = {
+        "since": base.isoformat(),
+        "until": (base + timedelta(minutes=10)).isoformat(),
+        "limit": 10,
+    }
+    body = client.get(f"/api/v1/plugs/{plug['id']}/power-log", params=window).json()
+    assert body["timezone"] == "UTC"
+    assert body["points"][0]["mean_w"] == 0
+    old = client.get(
+        f"/api/v1/plugs/{plug['id']}/power-log",
+        params={"since": "2018-06-01T00:00:00+00:00", "until": "2018-06-02T00:00:00+00:00"},
+    ).json()
+    assert old["rollups"][0]["high_w"] == 50
+    assert old["rollups"][0]["hours"] == 3
+    server = build_server()
+    result = asyncio.run(server.call_tool("plug_power_log", {"plug_id": plug["id"], **window}))
+    assert json.loads(result.content[0].text)["points"] == body["points"]
+    rolled = asyncio.run(
+        server.call_tool(
+            "plug_power_log",
+            {"plug_id": plug["id"], "since": "2018-06-01T00:00:00+00:00", "until": "2018-06-02T00:00:00+00:00"},
+        )
+    )
+    assert json.loads(rolled.content[0].text)["rollups"] == old["rollups"]
+
+
 def test_missing_firmware_is_explicit(hub):
     plug = add_plug(hub, {"name": "Lamp", "kind": "shelly", "host": "10.9.9.5"})
     assert plug["firmware_status"] == "unread"

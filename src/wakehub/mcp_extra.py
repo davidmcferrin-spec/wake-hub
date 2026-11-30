@@ -191,13 +191,13 @@ def register(server) -> None:
 
     @server.tool()
     @expose
-    def plug_power_log(plug_id: int, fine_limit: int = 36, rollup_limit: int = 16) -> dict[str, Any]:
-        """Read the same power log the device card shows: 5-minute mean and high, and 3-hour mean and high after the fine log rolls up."""
+    def plug_power_log(plug_id: int, since: str | None = None, until: str | None = None, limit: int = 2000, offset: int = 0) -> dict[str, Any]:
+        """Read plug power history. Stamps are UTC. since is inclusive and until is exclusive. limit pages each series, up to 30000 rows. offset walks further into that window."""
         from wakehub.endpoints import _row
         from wakehub.metrics import power_log
 
         _row(get_hub(), "plug", plug_id)
-        return power_log(get_hub(), "plug", plug_id, fine_limit=fine_limit, rollup_limit=rollup_limit)
+        return power_log(get_hub(), "plug", plug_id, since=since, until=until, limit=limit, offset=offset)
 
     @server.tool()
     @expose
