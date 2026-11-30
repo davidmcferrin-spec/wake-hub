@@ -113,13 +113,20 @@ function meterDetail(source) {
   return `${firmwareLine(source)}${fine}${chart}${roll}`;
 }
 
-function liveWatts(plugId, watts) {
+function wattsAge(at, failed) {
+  const stamp = at ? `as of ${String(at).replace("T", " ").replace("+00:00", " UTC")}` : "";
+  if (failed) return stamp ? `last read failed · ${stamp}` : "last read failed";
+  return stamp;
+}
+
+function liveWatts(plugId, watts, at) {
   const text = typeof watts === "number" ? `${watts} W` : "";
-  return `<p class="live-watts" data-live-watts="plug-${plugId}">${escapeHtml(text)}</p>`;
+  const age = text ? wattsAge(at, false) : "";
+  return `<p class="live-watts" data-live-watts="plug-${plugId}">${escapeHtml(text)}</p><p class="sub live-watts-at" data-live-watts-at="plug-${plugId}" data-stamp="${escapeHtml(at || "")}">${escapeHtml(age)}</p>`;
 }
 
 function historyButton(plugId) {
-  return `<button type="button" class="ghost" data-cap="plug_power_log" data-fields="limit,offset,since,until" data-id="${plugId}">History</button>`;
+  return `<button type="button" class="ghost" data-cap="plug_power_log" data-fields="limit,newest,offset,since,until" data-id="${plugId}">History</button>`;
 }
 
 function powerBlock(device) {
@@ -131,7 +138,7 @@ function powerBlock(device) {
   if (power.current_a != null) bits.push(`${power.current_a} A`);
   if (power.energy_wh != null) bits.push(`${power.energy_wh} Wh`);
   const readings = bits.length ? `<p class="meta">${escapeHtml(bits.join(" · "))}</p>` : "";
-  const live = plugId == null ? "" : `${liveWatts(plugId, power.watts)}${historyButton(plugId)}`;
+  const live = plugId == null ? "" : `${liveWatts(plugId, power.watts, power.recorded_at)}${historyButton(plugId)}`;
   const detail = meterDetail(power);
   if (!readings && !detail && !live) return "";
   return `${live}${readings}${detail}`;

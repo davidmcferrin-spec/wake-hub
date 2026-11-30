@@ -554,11 +554,12 @@ def control_router() -> APIRouter:
         until: str | None = None,
         limit: int = Query(default=2000, ge=1, le=30000),
         offset: int = Query(default=0, ge=0),
+        newest: bool = False,
     ) -> dict[str, Any]:
         from wakehub.endpoints import _row
 
         _row(get_hub(), "plug", plug_id)
-        return power_log(get_hub(), "plug", plug_id, since=since, until=until, limit=limit, offset=offset)
+        return power_log(get_hub(), "plug", plug_id, since=since, until=until, limit=limit, offset=offset, newest=newest)
 
     @router.post("/plugs/{plug_id}/power", tags=["plugs"])
     def plug_switch(plug_id: int, body: PlugPowerIn, request: Request) -> dict[str, Any]:

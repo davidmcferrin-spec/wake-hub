@@ -610,6 +610,8 @@ def plug_status(hub: Hub, plug_id: int) -> dict[str, Any]:
         from wakehub.metrics import remember_live_watts
 
         remember_live_watts(hub, plug_id, status["power_w"])
+    stored = hub.query_one("SELECT live_watts_at FROM plugs WHERE id = ?", (plug_id,))
+    status["power_w_at"] = stored["live_watts_at"] if stored and status["power_w"] is not None else None
     if row["kind"] == "shelly":
         from wakehub.metrics import _plug_firmware, remember_firmware
 

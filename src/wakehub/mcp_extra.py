@@ -160,7 +160,7 @@ def register(server) -> None:
     @server.tool()
     @expose
     def list_plugs() -> list[dict[str, Any]]:
-        """List Shelly and Kasa smart plugs. Credentials are not included. power_w is the latest watts the plug reported, or null."""
+        """List Shelly and Kasa smart plugs. Credentials are not included. power_w is the latest watts the plug reported, or null. power_w_at is the UTC time of that reading."""
         return ends.list_plugs(get_hub())
 
     @server.tool()
@@ -186,18 +186,18 @@ def register(server) -> None:
     @server.tool()
     @expose
     def plug_status(plug_id: int) -> dict[str, Any]:
-        """Read a plug's on/off state and any power, voltage or energy the model reports. power_w is the current reading when the plug reports one. A Shelly also returns the firmware version when the plug reported one."""
+        """Read a plug's on/off state and any power, voltage or energy the model reports. power_w is the current reading when the plug reports one, and power_w_at is its UTC time. A Shelly also returns the firmware version when the plug reported one."""
         return actions.plug_status(get_hub(), plug_id)
 
     @server.tool()
     @expose
-    def plug_power_log(plug_id: int, since: str | None = None, until: str | None = None, limit: int = 2000, offset: int = 0) -> dict[str, Any]:
-        """Read plug power history. Stamps are UTC. since is inclusive and until is exclusive. limit pages each series, up to 30000 rows. offset walks further into that window. points_total and rollups_total count the window. has_more is true when either series still has rows past this page."""
+    def plug_power_log(plug_id: int, since: str | None = None, until: str | None = None, limit: int = 2000, offset: int = 0, newest: bool = False) -> dict[str, Any]:
+        """Read plug power history. Stamps are UTC. since is inclusive and until is exclusive. limit pages each series, up to 30000 rows. newest=true returns the newest page of that window in chronological order; offset then walks older and has_more means older rows remain. With no since or until, the newest page is returned either way. A bounded query without newest starts at the oldest row. points_total and rollups_total count the window."""
         from wakehub.endpoints import _row
         from wakehub.metrics import power_log
 
         _row(get_hub(), "plug", plug_id)
-        return power_log(get_hub(), "plug", plug_id, since=since, until=until, limit=limit, offset=offset)
+        return power_log(get_hub(), "plug", plug_id, since=since, until=until, limit=limit, offset=offset, newest=newest)
 
     @server.tool()
     @expose

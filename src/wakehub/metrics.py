@@ -533,13 +533,14 @@ def power_log(
     until: str | None = None,
     limit: int = 2000,
     offset: int = 0,
+    newest: bool = False,
 ) -> dict[str, Any]:
-    # One request can cover the whole 90-day 5-minute log. Offset walks past that.
+    # A 90-day 5-minute log is far past one page. newest reads from the recent end so the first page is not the start of the window.
     limit = max(1, min(int(limit), 30000))
     offset = max(0, int(offset))
     start = _utc_bound(since)
     end = _utc_bound(until)
-    newest_first = start is None and end is None
+    newest_first = bool(newest) or (start is None and end is None)
     fine_where = ["source_kind = ?", "source_id = ?"]
     roll_where = ["source_kind = ?", "source_id = ?"]
     fine_params: list[Any] = [source_kind, source_id]

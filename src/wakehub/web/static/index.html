@@ -82,7 +82,7 @@
       </label>
       <label class="hidden" id="power-since-label">From <input id="power-since" type="datetime-local" aria-label="From"></label>
       <label class="hidden" id="power-until-label">Until <input id="power-until" type="datetime-local" aria-label="Until"></label>
-      <button type="button" class="ghost" id="power-history-apply" data-cap="plug_power_log" data-fields="limit,offset,since,until" data-apply="1" data-id="">Show range</button>
+      <button type="button" class="ghost" id="power-history-apply" data-cap="plug_power_log" data-fields="limit,newest,offset,since,until" data-apply="1" data-id="">Show range</button>
     </div>
     <p id="power-history-count" class="meta"></p>
     <div class="log">
@@ -92,7 +92,7 @@
       </table>
     </div>
     <div class="row-actions">
-      <button type="button" class="ghost" id="power-history-more" data-cap="plug_power_log" data-fields="limit,offset,since,until" data-more="1" data-id="">More</button>
+      <button type="button" class="ghost" id="power-history-more" data-cap="plug_power_log" data-fields="limit,newest,offset,since,until" data-more="1" data-id="">More</button>
     </div>
   </dialog>
   <script src="/static/app.js"></script>

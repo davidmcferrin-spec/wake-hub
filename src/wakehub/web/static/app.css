@@ -466,6 +466,10 @@ body:has(.more .menu:not(.hidden)) .banner {
   letter-spacing: -0.03em;
 }
 
+.live-watts:empty, .live-watts-at:empty { display: none; }
+
+.live-watts-at { margin: 0 0 0.35rem; }
+
 .power-history {
   width: min(42rem, calc(100vw - 2rem));
   max-height: min(85vh, 44rem);
