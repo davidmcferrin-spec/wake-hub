@@ -459,6 +459,44 @@ body:has(.more .menu:not(.hidden)) .banner {
 
 .meta, .sub { margin: 0; color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
 
+.live-watts {
+  margin: 0.15rem 0;
+  font-size: 1.5rem;
+  font-weight: 620;
+  letter-spacing: -0.03em;
+}
+
+.power-history {
+  width: min(42rem, calc(100vw - 2rem));
+  max-height: min(85vh, 44rem);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  padding: 1rem;
+}
+
+.power-history::backdrop { background: rgba(30, 26, 22, 0.45); }
+
+.history-head, .history-range {
+  display: flex;
+  gap: 0.5rem;
+  align-items: end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.power-history .log { overflow: auto; max-height: 50vh; }
+
+.power-history table { width: 100%; border-collapse: collapse; }
+
+.power-history th, .power-history td {
+  text-align: left;
+  padding: 0.35rem 0.4rem;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
 .tags { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 
 button.tag {

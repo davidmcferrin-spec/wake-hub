@@ -605,6 +605,11 @@ def plug_status(hub: Hub, plug_id: int) -> dict[str, Any]:
     status["plug_id"] = plug_id
     status["kind"] = row["kind"]
     status["name"] = row["name"]
+    status["power_w"] = status.get("power_w")
+    if status["power_w"] is not None:
+        from wakehub.metrics import remember_live_watts
+
+        remember_live_watts(hub, plug_id, status["power_w"])
     if row["kind"] == "shelly":
         from wakehub.metrics import _plug_firmware, remember_firmware
 

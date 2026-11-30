@@ -281,6 +281,8 @@ def _collect_plugs(hub: Hub) -> int:
                 samples.append((metric, status[metric], unit))
         record(hub, "plug", plug["id"], plug.get("device_id"), samples)
         count += len(samples)
+        if status.get("power_w") is not None:
+            remember_live_watts(hub, plug["id"], status["power_w"])
         if plug.get("kind") == "shelly":
             _refresh_shelly_firmware(hub, plug["id"], client)
     return count
@@ -568,6 +570,16 @@ def power_log(
         limit=limit,
         offset=offset,
     )
+    points = [
+        {"at": row["at"], "mean_w": _round(row["power_w"]), "high_w": _round(row["high_w"])}
+        for row in fine_rows
+    ]
+    rollups = [
+        {"at": row["at"], "mean_w": _round(row["mean_w"]), "high_w": _round(row["high_w"]), "hours": row["window_hours"]}
+        for row in roll_rows
+    ]
+    points_total = _series_count(hub, "power_buckets", fine_where, fine_params)
+    rollups_total = _series_count(hub, "power_rollups", roll_where, roll_params)
     return {
         "source_kind": source_kind,
         "source_id": source_id,
@@ -577,15 +589,20 @@ def power_log(
         "minutes": _fine_minutes(hub),
         "days": _fine_days(hub),
         "hours": _rollup_hours(hub),
-        "points": [
-            {"at": row["at"], "mean_w": _round(row["power_w"]), "high_w": _round(row["high_w"])}
-            for row in fine_rows
-        ],
-        "rollups": [
-            {"at": row["at"], "mean_w": _round(row["mean_w"]), "high_w": _round(row["high_w"]), "hours": row["window_hours"]}
-            for row in roll_rows
-        ],
+        "points": points,
+        "rollups": rollups,
+        "points_total": points_total,
+        "rollups_total": rollups_total,
+        "has_more": offset + len(points) < points_total or offset + len(rollups) < rollups_total,
     }
+
+
+def _series_count(hub: Hub, table: str, where: list[str], params: list[Any]) -> int:
+    row = hub.query_one(
+        f"SELECT COUNT(*) AS total FROM {table} WHERE " + " AND ".join(where),
+        tuple(params),
+    )
+    return int(row["total"] if row else 0)
 
 
 def card_power_log(hub: Hub, plug_id: int) -> dict[str, Any]:
@@ -608,6 +625,13 @@ def _plug_firmware(hub: Hub, plug_id: int) -> dict[str, Any]:
         "firmware_id": row["firmware_id"] or "",
         "firmware_status": row["firmware_status"] or "unread",
     }
+
+
+def remember_live_watts(hub: Hub, plug_id: int, watts: float) -> None:
+    hub.write(
+        "UPDATE plugs SET live_watts = ?, live_watts_at = ? WHERE id = ?",
+        (float(watts), utcnow(), plug_id),
+    )
 
 
 def remember_firmware(hub: Hub, plug_id: int, reported: dict[str, str] | None) -> None:

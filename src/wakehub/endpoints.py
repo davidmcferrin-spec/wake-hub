@@ -167,6 +167,7 @@ def public_plug(row) -> dict[str, Any]:
         "firmware": row["firmware"] or "",
         "firmware_id": row["firmware_id"] or "",
         "firmware_status": (row["firmware_status"] or "unread") if row["kind"] == "shelly" else "",
+        "power_w": row["live_watts"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }

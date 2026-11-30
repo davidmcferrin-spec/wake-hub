@@ -113,17 +113,28 @@ function meterDetail(source) {
   return `${firmwareLine(source)}${fine}${chart}${roll}`;
 }
 
+function liveWatts(plugId, watts) {
+  const text = typeof watts === "number" ? `${watts} W` : "";
+  return `<p class="live-watts" data-live-watts="plug-${plugId}">${escapeHtml(text)}</p>`;
+}
+
+function historyButton(plugId) {
+  return `<button type="button" class="ghost" data-cap="plug_power_log" data-fields="limit,offset,since,until" data-id="${plugId}">History</button>`;
+}
+
 function powerBlock(device) {
   const power = device.power;
   if (!power || !power.metered) return "";
+  const plugId = power.source && power.source.kind === "plug" ? power.source.id : null;
   const bits = [];
-  if (power.watts != null) bits.push(`${power.watts} W`);
+  if (plugId == null && power.watts != null) bits.push(`${power.watts} W`);
   if (power.current_a != null) bits.push(`${power.current_a} A`);
   if (power.energy_wh != null) bits.push(`${power.energy_wh} Wh`);
   const readings = bits.length ? `<p class="meta">${escapeHtml(bits.join(" · "))}</p>` : "";
+  const live = plugId == null ? "" : `${liveWatts(plugId, power.watts)}${historyButton(plugId)}`;
   const detail = meterDetail(power);
-  if (!readings && !detail) return "";
-  return `${readings}${detail}`;
+  if (!readings && !detail && !live) return "";
+  return `${live}${readings}${detail}`;
 }
 
 function deviceLinks(device) {
@@ -1691,6 +1702,11 @@ function reachText(result) {
 
 async function onSubmit(event) {
   const form = event.target;
+  if (form.id === "power-history-form") {
+    const dialog = document.getElementById("power-history");
+    if (dialog && dialog.open) dialog.close();
+    return;
+  }
   if (form.id === "setup-form") {
     event.preventDefault();
     const response = await fetch("/api/v1/ui/setup", {

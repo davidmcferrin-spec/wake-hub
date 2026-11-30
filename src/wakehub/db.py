@@ -325,6 +325,8 @@ def connect(path: Path) -> sqlite3.Connection:
     _ensure_column(conn, "plugs", "firmware_id", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "plugs", "firmware_status", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "plugs", "firmware_at", "TEXT")
+    _ensure_column(conn, "plugs", "live_watts", "REAL")
+    _ensure_column(conn, "plugs", "live_watts_at", "TEXT")
     _ensure_column(conn, "jetkvm_endpoints", "extension", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jetkvm_endpoints", "poll_metrics", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "jetkvm_endpoints", "username", "TEXT NOT NULL DEFAULT ''")

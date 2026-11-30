@@ -540,11 +540,12 @@ window.hardwareControls = function (kind, item, full) {
         <button type="button" class="ghost" data-cap="plug_status" data-fields="" data-id="${id}">Status</button>`;
     return `
       ${statusPill(`plug-${id}`, "Checking")}
+      ${typeof liveWatts === "function" ? liveWatts(id, item.power_w) : ""}
       <div id="plug-log-${id}">${meter}</div>
+      ${typeof historyButton === "function" ? historyButton(id) : ""}
       <div class="row-actions">
         <button type="button" class="primary" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="on">On</button>
         <button type="button" class="danger" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="off">Off</button>
-        <button type="button" class="ghost" data-cap="plug_power_log" data-fields="limit,offset,since,until" data-id="${id}">Power log</button>
         ${more}
       </div>`;
   }
@@ -631,26 +632,95 @@ function markFresh(node) {
   node.dataset.freshAt = String(Date.now());
 }
 
+function paintPlugWatts(id, watts) {
+  const text = typeof watts === "number" ? `${watts} W` : "";
+  document.querySelectorAll(`[data-live-watts="plug-${id}"]`).forEach((node) => {
+    if (text) node.textContent = text;
+    else if (!node.textContent.trim()) node.textContent = "No reading";
+  });
+}
+
+function historyBounds(range) {
+  const now = new Date();
+  const untilNow = now.toISOString();
+  const day = 24 * 60 * 60 * 1000;
+  if (range === "24h") return { since: new Date(now.getTime() - day).toISOString(), until: untilNow };
+  if (range === "7d") return { since: new Date(now.getTime() - 7 * day).toISOString(), until: untilNow };
+  if (range === "90d") return { since: new Date(now.getTime() - 90 * day).toISOString(), until: untilNow };
+  if (range === "older") return { since: "2000-01-01T00:00:00.000Z", until: new Date(now.getTime() - 90 * day).toISOString() };
+  const sinceInput = document.getElementById("power-since");
+  const untilInput = document.getElementById("power-until");
+  return {
+    since: sinceInput && sinceInput.value ? new Date(sinceInput.value).toISOString() : "",
+    until: untilInput && untilInput.value ? new Date(untilInput.value).toISOString() : "",
+  };
+}
+
+let historyRows = [];
+
+async function loadPowerHistory(plugId, append) {
+  const dialog = document.getElementById("power-history");
+  const range = (document.getElementById("power-range") || {}).value || "90d";
+  const offset = append ? Number(dialog.dataset.offset || 0) : 0;
+  const bounds = historyBounds(range);
+  const params = new URLSearchParams();
+  if (bounds.since) params.set("since", bounds.since);
+  if (bounds.until) params.set("until", bounds.until);
+  params.set("limit", "2000");
+  params.set("offset", String(offset));
+  const data = await api("GET", `/api/v1/plugs/${plugId}/power-log?${params}`);
+  const page = [
+    ...(data.points || []).map((point) => ({ ...point, window: `${data.minutes} min` })),
+    ...(data.rollups || []).map((point) => ({ ...point, window: `${point.hours || data.hours} h` })),
+  ];
+  historyRows = (append ? historyRows.concat(page) : page).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  const body = document.getElementById("power-history-rows");
+  const html = historyRows.map((point) => `<tr><td>${escapeHtml(point.at)}</td><td>${point.mean_w}</td><td>${point.high_w}</td><td>${escapeHtml(point.window)}</td></tr>`).join("");
+  body.innerHTML = html || `<tr><td colspan="4">No samples in this range.</td></tr>`;
+  const count = document.getElementById("power-history-count");
+  if (count) {
+    const shownFine = Math.min(offset + (data.points || []).length, data.points_total);
+    const shownRoll = Math.min(offset + (data.rollups || []).length, data.rollups_total);
+    count.textContent = `${shownFine} of ${data.points_total} five-minute points · ${shownRoll} of ${data.rollups_total} longer windows`;
+  }
+  dialog.dataset.offset = String(offset + 2000);
+  const more = document.getElementById("power-history-more");
+  if (more) more.classList.toggle("hidden", !data.has_more);
+}
+
 window.loadOperateStatus = async function () {
-  const nodes = [...document.querySelectorAll("[data-live-status]")];
-  await Promise.all(nodes.map(async (node) => {
+  const jobs = new Map();
+  document.querySelectorAll("[data-live-status]").forEach((node) => {
     const [kind, id] = String(node.dataset.liveStatus).split("-");
-    if (kind === "amt" || kind === "pdu") return;
-    const path = { roku: "rokus", plug: "plugs", ups: "ups", jetkvm: "jetkvm", samsung: "samsung" }[kind];
+    if (!kind || !id || kind === "amt" || kind === "pdu") return;
+    jobs.set(`${kind}-${id}`, { kind, id, node });
+  });
+  document.querySelectorAll("[data-live-watts]").forEach((node) => {
+    const key = node.dataset.liveWatts || "";
+    if (!key.startsWith("plug-") || jobs.has(key)) return;
+    jobs.set(key, { kind: "plug", id: key.slice(5), node: null });
+  });
+  await Promise.all([...jobs.values()].map(async (job) => {
+    const path = { roku: "rokus", plug: "plugs", ups: "ups", jetkvm: "jetkvm", samsung: "samsung" }[job.kind];
     if (!path) return;
     try {
-      const data = await api("GET", `/api/v1/${path}/${id}/status`);
+      const data = await api("GET", `/api/v1/${path}/${job.id}/status`);
       let label = "Ready";
-      if (kind === "roku") {
+      if (job.kind === "roku") {
         const mode = data.power_mode || "";
         label = mode === "PowerOn" ? "On" : mode === "DisplayOff" || mode === "Ready" ? "Standby" : mode === "Suspend" || mode === "Headless" ? "Off" : "Unreachable";
-      } else if (kind === "samsung") {
+      } else if (job.kind === "samsung") {
         label = data.power_state === "On" ? "On" : data.power_state === "Standby" ? "Standby" : "Off";
-      } else if (kind === "plug") label = data.on ? "On" : "Off";
-      paintLive(node, label);
-      delete node.dataset.amtFresh;
+      } else if (job.kind === "plug") {
+        label = data.on ? "On" : "Off";
+        paintPlugWatts(job.id, data.power_w);
+      }
+      if (job.node) {
+        paintLive(job.node, label);
+        delete job.node.dataset.amtFresh;
+      }
     } catch (_error) {
-      paintFailure(node, LIVE_POLL_MS);
+      if (job.node) paintFailure(job.node, LIVE_POLL_MS);
     }
   }));
 };
@@ -1142,22 +1212,27 @@ window.handlePowerCap = async function handlePowerCap(button) {
       if (destructive && !window.confirm(`${jetVerb(action)} ${hardwareName("jetkvm", id, "JetKVM")} via JetKVM?`)) return true;
       await api("POST", `/api/v1/jetkvm/${id}/power`, { action, confirm: destructive, extension: button.dataset.extension || "auto" });
     } else if (cap === "plug_power_log") {
-      const data = await api("GET", `/api/v1/plugs/${id}/power-log?limit=36`);
-      const slot = document.getElementById(`plug-log-${id}`);
-      if (slot && typeof meterDetail === "function") {
-        const plug = (state.power && state.power.plugs || []).find((row) => row.id === id);
-        slot.innerHTML = meterDetail({
-          firmware: plug && plug.firmware,
-          firmware_id: plug && plug.firmware_id,
-          firmware_status: plug && plug.kind === "shelly" ? (plug.firmware_status || "unread") : "",
-          history: (data.points || []).map((point) => ({ watts: point.mean_w })),
-          rollups: data.rollups || [],
-          log_minutes: data.minutes,
-          log_hours: data.hours,
-        });
+      const dialog = document.getElementById("power-history");
+      if (!dialog) return true;
+      if (button.dataset.more === "1") {
+        await loadPowerHistory(Number(dialog.dataset.plugId), true);
+        return true;
       }
-      const latest = (data.points || []).slice(-1)[0];
-      showBanner(latest ? `Power log ${latest.mean_w} W` : "No power log yet");
+      if (button.dataset.apply === "1") {
+        await loadPowerHistory(Number(dialog.dataset.plugId || id), false);
+        return true;
+      }
+      const plug = (state.power && state.power.plugs || []).find((row) => row.id === id);
+      const title = document.getElementById("power-history-title");
+      if (title) title.textContent = plug ? `${plug.name} power` : "Power history";
+      dialog.dataset.plugId = String(id);
+      dialog.dataset.offset = "0";
+      const more = document.getElementById("power-history-more");
+      if (more) more.dataset.id = String(id);
+      const apply = document.getElementById("power-history-apply");
+      if (apply) apply.dataset.id = String(id);
+      if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
+      await loadPowerHistory(id, false);
       return true;
     } else if (cap === "plug_status") {
       const data = await api("GET", `/api/v1/plugs/${id}/status`);
@@ -1475,3 +1550,16 @@ async function sendUps(el) {
   const data = await api("POST", `/api/v1/ups/${el.dataset.id}/action`, body);
   showBanner(data.warning || action);
 }
+
+document.addEventListener("change", (event) => {
+  if (event.target.id !== "power-range") return;
+  const custom = event.target.value === "custom";
+  const sinceLabel = document.getElementById("power-since-label");
+  const untilLabel = document.getElementById("power-until-label");
+  if (sinceLabel) sinceLabel.classList.toggle("hidden", !custom);
+  if (untilLabel) untilLabel.classList.toggle("hidden", !custom);
+  const dialog = document.getElementById("power-history");
+  if (!custom && dialog && dialog.open) {
+    loadPowerHistory(Number(dialog.dataset.plugId), false).catch((error) => showBanner(error.message, true));
+  }
+});
