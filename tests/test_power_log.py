@@ -156,7 +156,8 @@ def test_devices_card_shows_firmware_and_the_log(live_server, hub):
         page.wait_for_selector("text=5 min")
         page.wait_for_selector("text=3 h mean 40 W · high 40 W")
         page.click("button[data-cap=plug_power_log]")
-        page.wait_for_selector("text=Power log 12.5 W")
+        page.wait_for_selector("#power-history[open]")
+        page.wait_for_selector("#power-history-rows >> text=12.5")
         browser.close()
 
 
@@ -261,6 +262,287 @@ def test_power_log_can_read_past_the_newest_page(client, hub):
         )
     )
     assert json.loads(rolled.content[0].text)["rollups"] == old["rollups"]
+
+
+def test_live_watts_are_on_the_plug_list_status_and_mcp(client, hub, monkeypatch):
+    import asyncio
+
+    from wakehub.mcp_server import build_server
+
+    plug = add_plug(hub, {"name": "Lamp", "kind": "kasa", "host": "10.9.9.7"})
+
+    class FakePlug:
+        def status(self):
+            return {"on": True, "power_w": 18.4}
+
+    monkeypatch.setattr("wakehub.power.plug_client", lambda _hub, _plug_id: (hub.query_one("SELECT * FROM plugs WHERE id = ?", (plug["id"],)), FakePlug()))
+    status = client.get(f"/api/v1/plugs/{plug['id']}/status").json()
+    assert status["power_w"] == 18.4
+    assert status["power_w_at"].endswith("+00:00")
+    listed = client.get("/api/v1/plugs").json()[0]
+    assert listed["power_w"] == 18.4
+    assert listed["power_w_at"] == status["power_w_at"]
+    server = build_server()
+    tool_status = json.loads(asyncio.run(server.call_tool("plug_status", {"plug_id": plug["id"]})).content[0].text)
+    listed_tool = asyncio.run(server.call_tool("list_plugs", {}))
+    rows = []
+    for block in listed_tool.content:
+        if not getattr(block, "text", None):
+            continue
+        parsed = json.loads(block.text)
+        rows.extend(parsed if isinstance(parsed, list) else [parsed])
+    assert tool_status["power_w"] == 18.4
+    assert tool_status["power_w_at"].endswith("+00:00")
+    assert rows[0]["power_w"] == 18.4
+    assert rows[0]["power_w_at"] == tool_status["power_w_at"]
+
+
+def test_power_log_says_when_the_page_is_incomplete(client, hub):
+    import asyncio
+
+    from wakehub.mcp_server import build_server
+
+    plug = add_plug(hub, {"name": "Lamp", "kind": "shelly", "host": "10.9.9.3"})
+    for index, day in enumerate(("20", "21", "22")):
+        note_power(hub, "plug", plug["id"], None, index + 1, when=f"2026-11-{day}T00:01:00+00:00")
+    params = {"since": "2026-11-20T00:00:00+00:00", "until": "2026-11-23T00:00:00+00:00", "limit": 2}
+    body = client.get(f"/api/v1/plugs/{plug['id']}/power-log", params=params).json()
+    assert body["points_total"] == 3
+    assert len(body["points"]) == 2
+    assert body["has_more"] is True
+    server = build_server()
+    tool = json.loads(asyncio.run(server.call_tool("plug_power_log", {"plug_id": plug["id"], **params})).content[0].text)
+    assert tool["points_total"] == body["points_total"]
+    assert tool["has_more"] is True
+    assert tool["points"] == body["points"]
+
+
+def test_newest_page_starts_at_the_recent_end(client, hub):
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    from wakehub.mcp_server import build_server
+
+    plug = add_plug(hub, {"name": "Lamp", "kind": "shelly", "host": "10.9.9.11"})
+    newest = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+    fine = 2016
+    hub.write_many(
+        [
+            (
+                """
+                INSERT INTO power_buckets (source_kind, source_id, device_id, bucket_start, power_w, high_w, samples)
+                VALUES ('plug', ?, NULL, ?, ?, ?, 1)
+                """,
+                (plug["id"], (newest - timedelta(minutes=5 * (fine - 1 - index))).isoformat(), 0.5 if index == 0 else 880.5 if index == fine - 1 else float(index), float(index)),
+            )
+            for index in range(fine)
+        ]
+    )
+    hub.write_many(
+        [
+            (
+                """
+                INSERT INTO power_buckets (source_kind, source_id, device_id, bucket_start, power_w, high_w, samples)
+                VALUES ('plug', ?, NULL, ?, ?, ?, 1)
+                """,
+                (plug["id"], (newest - timedelta(days=8, minutes=5 * index)).isoformat(), 3000 + index, 3000 + index),
+            )
+            for index in range(40)
+        ]
+    )
+    hub.write_many(
+        [
+            (
+                """
+                INSERT INTO power_rollups (source_kind, source_id, device_id, window_start, window_hours, mean_w, high_w, samples)
+                VALUES ('plug', ?, NULL, ?, 3, ?, ?, 4)
+                """,
+                (plug["id"], (newest - timedelta(days=20)).isoformat(), 66, 66),
+            ),
+            (
+                """
+                INSERT INTO power_rollups (source_kind, source_id, device_id, window_start, window_hours, mean_w, high_w, samples)
+                VALUES ('plug', ?, NULL, ?, 3, ?, ?, 4)
+                """,
+                (plug["id"], (newest - timedelta(hours=1)).isoformat(), 77, 77),
+            ),
+        ]
+    )
+    server = build_server()
+    until = newest + timedelta(minutes=5)
+
+    def page(since, offset):
+        params = {"since": since.isoformat(), "until": until.isoformat(), "limit": 2000, "offset": offset, "newest": True}
+        body = client.get(f"/api/v1/plugs/{plug['id']}/power-log", params=params).json()
+        tool = json.loads(asyncio.run(server.call_tool("plug_power_log", {"plug_id": plug["id"], **params})).content[0].text)
+        assert tool["points"] == body["points"]
+        assert tool["rollups"] == body["rollups"]
+        assert tool["has_more"] is body["has_more"]
+        assert tool["points_total"] == body["points_total"]
+        assert tool["rollups_total"] == body["rollups_total"]
+        return body
+
+    week = page(newest - timedelta(days=7), 0)
+    assert week["points_total"] == fine
+    assert week["points"][-1]["mean_w"] == 880.5
+    assert week["points"][0]["at"] < week["points"][-1]["at"]
+    assert all(point["mean_w"] != 0.5 for point in week["points"])
+    assert [row["high_w"] for row in week["rollups"]] == [77]
+    assert week["has_more"] is True
+    older = page(newest - timedelta(days=7), 2000)
+    assert any(point["mean_w"] == 0.5 for point in older["points"])
+    assert older["points"][-1]["at"] < week["points"][0]["at"]
+    assert older["rollups"] == []
+    assert older["has_more"] is False
+    wide = page(newest - timedelta(days=90), 0)
+    assert wide["points_total"] == fine + 40
+    assert wide["points"][-1]["mean_w"] == 880.5
+    assert [row["high_w"] for row in wide["rollups"]] == [66, 77]
+    assert wide["has_more"] is True
+    rest = page(newest - timedelta(days=90), 2000)
+    assert any(point["mean_w"] == 0.5 for point in rest["points"])
+    assert any(point["mean_w"] >= 3000 for point in rest["points"])
+    assert rest["points"][-1]["at"] < wide["points"][0]["at"]
+    assert rest["has_more"] is False
+    oldest_first = client.get(
+        f"/api/v1/plugs/{plug['id']}/power-log",
+        params={"since": (newest - timedelta(days=7)).isoformat(), "until": until.isoformat(), "limit": 2000},
+    ).json()
+    assert oldest_first["points"][0]["mean_w"] == 0.5
+    assert all(point["mean_w"] != 880.5 for point in oldest_first["points"])
+
+
+def test_history_table_escapes_readings():
+    from pathlib import Path
+
+    source = Path("src/wakehub/web/static/power.js").read_text()
+    assert "escapeHtml(point.mean_w)" in source
+    assert "escapeHtml(point.high_w)" in source
+
+
+def test_devices_card_shows_live_watts_and_history(live_server, hub):
+    from pathlib import Path
+
+    from playwright.sync_api import sync_playwright
+
+    from wakehub.inventory import ui_setup
+    from wakehub.metrics import remember_live_watts
+
+    plug = add_plug(hub, {"name": "Lamp", "kind": "shelly", "host": "10.9.9.8"})
+    add_plug(hub, {"name": "Spare", "kind": "kasa", "host": "10.9.9.12"})
+    remember_live_watts(hub, plug["id"], 18.4)
+    note_power(hub, "plug", plug["id"], None, 12.5, when="2026-11-20T00:01:00+00:00")
+    note_power(hub, "plug", plug["id"], None, 40, when="2020-01-01T00:10:00+00:00")
+    roll_power(hub)
+    from wakehub.inventory import add_device
+
+    computer = add_device(hub, {"name": "Office PC", "mac": "02:00:00:00:00:71", "host": "10.9.9.1"})
+    linked = add_plug(hub, {"name": "Hall lamp", "kind": "shelly", "host": "10.9.9.2", "device_id": computer["id"]})
+    remember_live_watts(hub, linked["id"], 7.5)
+    record(hub, "plug", linked["id"], computer["id"], [("power_w", 7.5, "W")])
+    ui_setup(hub, hub.token, "correct horse", client="browser")
+    shots = Path("/opt/cursor/artifacts")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(live_server + "/")
+        page.fill("#ui-password", "correct horse")
+        page.click("button[data-cap=ui_login]")
+        page.wait_for_selector("text=18.4 W")
+        card = page.locator("article", has_text="Lamp")
+        assert card.locator(".live-watts").inner_text() == "18.4 W"
+        assert "as of" in card.locator(".live-watts-at").inner_text()
+        assert card.locator(".live-watts-at").inner_text().endswith("UTC")
+        spare = page.locator("article", has_text="Spare")
+        assert spare.locator(".live-watts").is_hidden()
+        computer = page.locator("article", has_text="Office PC")
+        assert computer.locator(".live-watts").inner_text() == "7.5 W"
+        assert computer.get_by_role("button", name="History").count() == 1
+        if shots.is_dir():
+            card.screenshot(path=str(shots / "live-watts.png"))
+        page.route("**/api/v1/plugs/*/status", lambda route: route.fulfill(status=500, content_type="application/json", body="{}"))
+        page.evaluate("() => pollStatus(true)")
+        page.wait_for_selector("text=last read failed")
+        assert card.locator(".live-watts").inner_text() == "18.4 W"
+        assert spare.locator(".live-watts").is_hidden()
+        page.unroute("**/api/v1/plugs/*/status")
+        page.route(
+            "**/api/v1/plugs/*/status",
+            lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body='{"on": true, "power_w": 21.5, "power_w_at": "2026-11-30T15:04:00+00:00"}',
+            ),
+        )
+        card.get_by_role("button", name="Status").click()
+        page.wait_for_selector("text=21.5 W")
+        assert "15:04:00 UTC" in card.locator(".live-watts-at").inner_text()
+        page.unroute("**/api/v1/plugs/*/status")
+        computer.get_by_role("button", name="History").click()
+        page.wait_for_selector("#power-history[open]")
+        page.wait_for_selector("#power-history-title >> text=Hall lamp power")
+        page.locator("#power-history-form button").click()
+        page.wait_for_selector("#power-history[open]", state="hidden")
+        card.get_by_role("button", name="History").click()
+        page.wait_for_selector("#power-history[open]")
+        page.evaluate("() => pollStatus(true)")
+        assert page.locator("#power-history").evaluate("el => el.open")
+        page.wait_for_selector("text=12.5")
+        page.wait_for_selector("text=5 min")
+        page.select_option("#power-range", "older")
+        page.wait_for_selector("#power-history-rows >> text=3 h")
+        page.wait_for_selector("#power-history-rows >> text=40")
+        if shots.is_dir():
+            page.locator("#power-history").screenshot(path=str(shots / "power-history.png"))
+        browser.close()
+
+
+def test_history_modal_opens_on_the_newest_rows(live_server, hub):
+    from datetime import datetime, timedelta, timezone
+
+    from playwright.sync_api import sync_playwright
+
+    from wakehub.inventory import ui_setup
+
+    plug = add_plug(hub, {"name": "Lamp", "kind": "shelly", "host": "10.9.9.13"})
+    newest = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=2)
+    fine = 2016
+    hub.write_many(
+        [
+            (
+                """
+                INSERT INTO power_buckets (source_kind, source_id, device_id, bucket_start, power_w, high_w, samples)
+                VALUES ('plug', ?, NULL, ?, ?, ?, 1)
+                """,
+                (plug["id"], (newest - timedelta(minutes=5 * (fine - 1 - index))).isoformat(), 0.5 if index == 0 else 880.5 if index == fine - 1 else float(index), float(index)),
+            )
+            for index in range(fine)
+        ]
+    )
+    ui_setup(hub, hub.token, "correct horse", client="browser")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 360, "height": 700})
+        page.goto(live_server + "/")
+        page.fill("#ui-password", "correct horse")
+        page.click("button[data-cap=ui_login]")
+        page.wait_for_selector("text=Lamp")
+        assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
+        page.locator("#device-grid").get_by_role("button", name="History").click()
+        page.wait_for_selector("#power-history[open]")
+        page.wait_for_selector("#power-history-rows >> text=880.5")
+        assert "0.5" not in page.locator("#power-history-rows").inner_text().split()
+        assert page.evaluate(
+            """() => {
+              const box = document.getElementById("power-history").getBoundingClientRect();
+              return document.documentElement.scrollWidth <= window.innerWidth + 1 && box.left >= -1 && box.right <= window.innerWidth + 1;
+            }"""
+        )
+        page.locator("#power-history-more").click()
+        page.wait_for_selector("#power-history-rows >> text=0.5")
+        page.mouse.click(4, 4)
+        page.wait_for_selector("#power-history[open]", state="hidden")
+        browser.close()
 
 
 def test_missing_firmware_is_explicit(hub):
