@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -43,7 +43,7 @@ class LoadSensor(WakeHubEntity, SensorEntity):
 class TempSensor(WakeHubEntity, SensorEntity):
     _attr_native_unit_of_measurement = "°C"
     _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_device_class = None
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
 
     def __init__(self, coordinator, plug: dict, sensor: dict) -> None:
         key = f"{sensor.get('component')}:{sensor.get('id')}"

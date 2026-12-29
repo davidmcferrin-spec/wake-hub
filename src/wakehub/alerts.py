@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
+import socket
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -19,6 +22,8 @@ log = logging.getLogger("wakehub.alerts")
 ROLE_HIGH_C = {"refrigerator": 4.0, "freezer": -18.0}
 HYSTERESIS_C = 1.0
 ROLES = ("refrigerator", "freezer", "other")
+_BLOCKED_HOSTS = {"metadata.google.internal", "metadata.goog"}
+_BLOCKED_IPS = {ipaddress.ip_address("fd00:ec2::254")}
 
 
 def _json_object(raw) -> dict[str, Any]:
@@ -79,19 +84,61 @@ def clean_rules(raw) -> dict[str, dict[str, Any]]:
         if role not in ROLES:
             raise WakeHubError("sensor role must be refrigerator, freezer, or other")
         rule = default_rule(role)
-        if value.get("high_c") is not None:
-            rule["high_c"] = _temp(value.get("high_c"), "high set point")
-        if value.get("low_c") is not None:
-            rule["low_c"] = _temp(value.get("low_c"), "low set point")
-        if value.get("delay_seconds") is not None:
-            delay = int(value["delay_seconds"])
-            if delay < 0 or delay > 86400:
-                raise WakeHubError("alert delay must be between 0 and 86400 seconds")
-            rule["delay_seconds"] = delay
+        if "high_c" in value:
+            rule["high_c"] = None if value.get("high_c") is None else _temp(value.get("high_c"), "high set point")
+        if "low_c" in value:
+            rule["low_c"] = None if value.get("low_c") is None else _temp(value.get("low_c"), "low set point")
+        if "delay_seconds" in value:
+            rule["delay_seconds"] = None if value.get("delay_seconds") is None else _delay(value.get("delay_seconds"))
         if rule["high_c"] is not None and rule["low_c"] is not None and rule["low_c"] >= rule["high_c"]:
             raise WakeHubError("the low set point must be below the high set point")
         cleaned[str(key)] = rule
     return cleaned
+
+
+def validate_webhook_url(url: str) -> str:
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = urlparse(text)
+    except ValueError as exc:
+        raise WakeHubError("alert webhook must be an http or https URL") from exc
+    if parsed.scheme not in {"http", "https"}:
+        raise WakeHubError("alert webhook must be an http or https URL")
+    host = (parsed.hostname or "").strip().rstrip(".").lower()
+    if not host:
+        raise WakeHubError("alert webhook needs a host")
+    if host in _BLOCKED_HOSTS or host.endswith(".metadata.google.internal"):
+        raise WakeHubError("alert webhook cannot target a metadata service")
+    _reject_blocked_address(host)
+    try:
+        resolved = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise WakeHubError("alert webhook host could not be resolved") from exc
+    for item in resolved:
+        _reject_blocked_address(item[4][0])
+    return text
+
+
+def _reject_blocked_address(value: str) -> None:
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return
+    if address in _BLOCKED_IPS or address.is_link_local:
+        raise WakeHubError("alert webhook cannot target a link-local or metadata address")
+
+
+def _delay(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise WakeHubError("alert delay must be between 0 and 86400 seconds")
+    if isinstance(value, float) and not value.is_integer():
+        raise WakeHubError("alert delay must be between 0 and 86400 seconds")
+    delay = int(value)
+    if delay < 0 or delay > 86400:
+        raise WakeHubError("alert delay must be between 0 and 86400 seconds")
+    return delay
 
 
 def _temp(value, label: str) -> float:
@@ -162,9 +209,12 @@ def evaluate_plug(hub: Hub, row) -> list[dict[str, Any]]:
     for key in keys:
         if not str(key).startswith("temperature:"):
             continue
-        rule = rules.get(key) or default_rule("other")
-        if isinstance(rule, dict) and rule.get("role") in ROLE_HIGH_C and rule.get("high_c") is None:
-            rule = {**default_rule(rule["role"]), **{k: v for k, v in rule.items() if v is not None}}
+        stored = rules.get(key)
+        if isinstance(stored, dict):
+            role = stored.get("role") if stored.get("role") in ROLES else "other"
+            rule = {**default_rule(role), **stored}
+        else:
+            rule = default_rule("other")
         reading = live.get(key) if isinstance(live.get(key), dict) else {}
         label = names.get(key) or key
         delay = rule.get("delay_seconds")
@@ -177,6 +227,10 @@ def evaluate_plug(hub: Hub, row) -> list[dict[str, Any]]:
         value = reading.get("temperature_c")
         high = rule.get("high_c")
         low = rule.get("low_c")
+        if high is None:
+            changed.extend(_clear_open(hub, row, key, "high", pending, now))
+        if low is None:
+            changed.extend(_clear_open(hub, row, key, "low", pending, now))
         if value is None or stale:
             continue
         if high is not None:
@@ -189,6 +243,23 @@ def evaluate_plug(hub: Hub, row) -> list[dict[str, Any]]:
             changed.extend(_eval_kind(hub, row, key, "low", cold, float(value), label, delay, pending, now, clear_when=warm))
     hub.write("UPDATE plugs SET alert_pending = ? WHERE id = ?", (json.dumps(pending), row["id"]))
     return changed
+
+
+def _clear_open(hub, row, key, kind, pending, now) -> list[dict[str, Any]]:
+    pending.pop(f"{key}:{kind}", None)
+    open_row = hub.query_one(
+        "SELECT * FROM sensor_alerts WHERE plug_id = ? AND sensor_key = ? AND kind = ? AND cleared_at IS NULL",
+        (row["id"], key, kind),
+    )
+    if not open_row:
+        return []
+    hub.write(
+        "UPDATE sensor_alerts SET cleared_at = ? WHERE id = ?",
+        (now, open_row["id"]),
+    )
+    alert = _public({**dict(open_row), "cleared_at": now, "plug_name": row["name"]})
+    _notify(hub, "clear", alert)
+    return [alert]
 
 
 def _eval_kind(hub, row, key, kind, bad, reading, label, delay, pending, now, *, clear_when) -> list[dict[str, Any]]:
@@ -258,6 +329,7 @@ def _notify(hub: Hub, event: str, alert: dict[str, Any]) -> None:
     if not url:
         return
     try:
-        httpx.post(url, json={"event": event, "alert": alert}, timeout=3)
-    except httpx.HTTPError as exc:
+        target = validate_webhook_url(url)
+        httpx.post(target, json={"event": event, "alert": alert}, timeout=3, follow_redirects=False)
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, WakeHubError) as exc:
         log.info("alert webhook skipped: %s", type(exc).__name__)

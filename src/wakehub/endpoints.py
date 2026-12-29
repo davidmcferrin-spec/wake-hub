@@ -869,6 +869,9 @@ def remove_plug(hub: Hub, plug_id: int) -> None:
     from wakehub.removal import detach
 
     detach(hub, "plug", plug_id)
+    hub.write("DELETE FROM sensor_alerts WHERE plug_id = ?", (plug_id,))
+    hub.write("DELETE FROM sensor_buckets WHERE source_id = ? AND source_kind LIKE 'plug_sensor:%'", (plug_id,))
+    hub.write("DELETE FROM sensor_rollups WHERE source_id = ? AND source_kind LIKE 'plug_sensor:%'", (plug_id,))
     hub.write("DELETE FROM plugs WHERE id = ?", (plug_id,))
 
 

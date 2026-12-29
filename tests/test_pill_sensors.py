@@ -113,6 +113,9 @@ def test_status_names_stale_and_default_fahrenheit(client, hub, monkeypatch):
     assert sensor["temperature_unit"] == "F"
     assert sensor["temperature"] == -0.4
     assert sensor["stale"] is False
+    listed = client.get("/api/v1/plugs").json()
+    card = next(item for item in listed if item["id"] == plug["id"])
+    assert card["sensors"][0]["stale"] is False
     assert "/rpc/Pill.SetConfig" not in poster.seen
 
     class Quiet:
@@ -124,9 +127,19 @@ def test_status_names_stale_and_default_fahrenheit(client, hub, monkeypatch):
             return {"firmware": "1.4.0", "firmware_id": "build-1"}
 
     monkeypatch.setattr("wakehub.power.plug_client", lambda *_a, **_k: (hub.query_one("SELECT * FROM plugs WHERE id = ?", (plug["id"],)), Quiet()))
+    recent = client.get(f"/api/v1/plugs/{plug['id']}/status").json()["sensors"][0]
+    assert recent["temperature_c"] == -18.0
+    assert recent["stale"] is False
+    hub.write(
+        "UPDATE plugs SET live_sensors = ? WHERE id = ?",
+        (json.dumps({"temperature:100": {"temperature_c": -18.0, "at": "2020-01-01T00:00:00+00:00", "component": "temperature", "id": 100}}), plug["id"]),
+    )
     stale = client.get(f"/api/v1/plugs/{plug['id']}/status").json()["sensors"][0]
     assert stale["temperature_c"] == -18.0
     assert stale["stale"] is True
+    listed = client.get("/api/v1/plugs").json()
+    card = next(item for item in listed if item["id"] == plug["id"])
+    assert card["sensors"][0]["stale"] is True
     server = build_server()
     tool = json.loads(asyncio.run(server.call_tool("plug_status", {"plug_id": plug["id"]})).content[0].text)
     assert tool["sensors"][0]["name"] == "Garage freezer"
@@ -198,4 +211,64 @@ def test_pill_card_shows_named_temperature(live_server, hub):
         assert "°F" in text
         page.click("button[data-cap=plug_power_log]")
         page.wait_for_selector("#power-history[open]")
+        browser.close()
+
+
+def test_fahrenheit_set_points_round_trip(live_server, hub, client):
+    from playwright.sync_api import sync_playwright
+
+    from wakehub.inventory import ui_setup
+    from wakehub.metrics import remember_live_sensors
+
+    plug = add_plug(hub, {"name": "Fridge", "kind": "shelly", "host": "10.9.9.46"})
+    remember_live_sensors(hub, plug["id"], [{"component": "temperature", "id": 0, "temperature_c": 3.5}])
+    update_plug(hub, plug["id"], {"sensor_alerts": {"temperature:0": {"role": "refrigerator", "high_c": 4.0, "low_c": None, "delay_seconds": 900}}})
+    ui_setup(hub, hub.token, "correct horse", client="browser")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(live_server + "/")
+        page.fill("#ui-password", "correct horse")
+        page.click("button[data-cap=ui_login]")
+        page.wait_for_selector("text=Fridge")
+        page.click("aside button[data-page=power]")
+        card = page.locator("article.card", has_text="Fridge")
+        card.locator(".more-toggle").click()
+        card.get_by_role("button", name="Edit", exact=True).click()
+        form = page.locator("form.hardware-edit")
+        form.wait_for()
+        high = form.locator("input[data-alert-field=high_c]")
+        assert high.input_value() == "39.2"
+        assert "high F" in form.inner_text()
+        form.locator("[data-save]").click()
+        page.wait_for_selector("#banner:not(.hidden)")
+        assert page.inner_text("#banner") == "Saved", page.inner_text("#banner")
+        browser.close()
+    stored = next(item for item in client.get("/api/v1/plugs").json() if item["id"] == plug["id"])
+    assert stored["sensor_alerts"]["temperature:0"]["high_c"] == 4.0
+    assert stored["sensor_alerts"]["temperature:0"]["delay_seconds"] == 900
+
+
+def test_history_count_includes_sensor_series(live_server, hub):
+    from playwright.sync_api import sync_playwright
+
+    from wakehub.inventory import ui_setup
+    from wakehub.metrics import note_power, note_sensor, sensor_source_kind
+
+    plug = add_plug(hub, {"name": "Freezer", "kind": "shelly", "host": "10.9.9.47"})
+    note_power(hub, "plug", plug["id"], None, 12.5, when="2026-11-20T00:01:00+00:00")
+    note_sensor(hub, sensor_source_kind("temperature", 100), plug["id"], None, "temperature_c", -18.5, when="2026-11-20T00:01:00+00:00")
+    ui_setup(hub, hub.token, "correct horse", client="browser")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(live_server + "/")
+        page.fill("#ui-password", "correct horse")
+        page.click("button[data-cap=ui_login]")
+        page.wait_for_selector("text=Freezer")
+        page.click("button[data-cap=plug_power_log]")
+        page.wait_for_selector("#power-history[open]")
+        page.wait_for_function("document.getElementById('power-history-count').textContent.includes('five-minute')")
+        text = page.inner_text("#power-history-count")
+        assert "2 of 2 five-minute points" in text
         browser.close()

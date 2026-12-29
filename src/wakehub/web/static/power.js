@@ -221,7 +221,10 @@ function payloadFrom(form) {
       payload.sensor_alerts[key] = payload.sensor_alerts[key] || {};
       const field = box.dataset.alertField;
       if (field === "role") payload.sensor_alerts[key].role = box.value;
-      if (field === "high_c" || field === "low_c" || field === "delay_seconds") {
+      if (field === "high_c" || field === "low_c") {
+        payload.sensor_alerts[key][field] = box.value === "" ? null : setpointCelsius(box.value);
+      }
+      if (field === "delay_seconds") {
         payload.sensor_alerts[key][field] = box.value === "" ? null : Number(box.value);
       }
     });
@@ -775,6 +778,21 @@ function displayTemperature(celsius) {
   return `${(value * 9 / 5 + 32).toFixed(1)} °F`;
 }
 
+function setpointDisplay(celsius) {
+  if (celsius == null || celsius === "") return "";
+  const value = Number(celsius);
+  if (!Number.isFinite(value)) return "";
+  if (temperatureUnit() === "C") return String(Math.round(value * 10) / 10);
+  return String(Math.round((value * 9 / 5 + 32) * 10) / 10);
+}
+
+function setpointCelsius(display) {
+  const value = Number(display);
+  if (!Number.isFinite(value)) return null;
+  if (temperatureUnit() === "C") return Math.round(value * 10) / 10;
+  return Math.round(((value - 32) * 5 / 9) * 10) / 10;
+}
+
 function sensorAge(sensor) {
   if (!sensor.recorded_at) return "";
   const age = typeof wattsAge === "function" ? wattsAge(sensor.recorded_at, Boolean(sensor.stale)) : "";
@@ -804,11 +822,15 @@ function sensorNameFields(record) {
     const label = names[key] || sensor.name || key;
     const rule = rules[key] || {};
     const role = rule.role || "other";
+    const unit = temperatureUnit();
+    const high = escapeHtml(setpointDisplay(rule.high_c));
+    const low = escapeHtml(setpointDisplay(rule.low_c));
+    const delay = rule.delay_seconds == null || rule.delay_seconds === "" ? "" : escapeHtml(Number(rule.delay_seconds));
     return `<label>${escapeHtml(key)} name<input data-sensor-name="${escapeHtml(key)}" value="${escapeHtml(names[key] || "")}" placeholder="${escapeHtml(label)}" aria-label="Name for ${escapeHtml(key)}"></label>
       <label>${escapeHtml(key)} role<select data-sensor-alert="${escapeHtml(key)}" data-alert-field="role"><option value="refrigerator"${role === "refrigerator" ? " selected" : ""}>Refrigerator</option><option value="freezer"${role === "freezer" ? " selected" : ""}>Freezer</option><option value="other"${role === "other" ? " selected" : ""}>Other</option></select></label>
-      <label>${escapeHtml(key)} high C<input data-sensor-alert="${escapeHtml(key)}" data-alert-field="high_c" type="number" step="0.1" value="${rule.high_c ?? ""}" aria-label="High set point for ${escapeHtml(key)}"></label>
-      <label>${escapeHtml(key)} low C<input data-sensor-alert="${escapeHtml(key)}" data-alert-field="low_c" type="number" step="0.1" value="${rule.low_c ?? ""}" aria-label="Low set point for ${escapeHtml(key)}"></label>
-      <label>${escapeHtml(key)} delay seconds<input data-sensor-alert="${escapeHtml(key)}" data-alert-field="delay_seconds" type="number" min="0" value="${rule.delay_seconds ?? ""}" aria-label="Alert delay for ${escapeHtml(key)}"></label>`;
+      <label>${escapeHtml(key)} high ${escapeHtml(unit)}<input data-sensor-alert="${escapeHtml(key)}" data-alert-field="high_c" type="number" step="0.1" value="${high}" aria-label="High set point for ${escapeHtml(key)}"></label>
+      <label>${escapeHtml(key)} low ${escapeHtml(unit)}<input data-sensor-alert="${escapeHtml(key)}" data-alert-field="low_c" type="number" step="0.1" value="${low}" aria-label="Low set point for ${escapeHtml(key)}"></label>
+      <label>${escapeHtml(key)} delay seconds<input data-sensor-alert="${escapeHtml(key)}" data-alert-field="delay_seconds" type="number" min="0" value="${delay}" aria-label="Alert delay for ${escapeHtml(key)}"></label>`;
   }).join("");
 }
 
@@ -917,13 +939,18 @@ async function loadPowerHistory(plugId, append) {
   if (!append && log) log.scrollTop = log.scrollHeight;
   const count = document.getElementById("power-history-count");
   if (count) {
-    const shownFine = Math.min(offset + (data.points || []).length, data.points_total);
-    const shownRoll = Math.min(offset + (data.rollups || []).length, data.rollups_total);
-    count.textContent = `${shownFine} of ${data.points_total} five-minute points · ${shownRoll} of ${data.rollups_total} longer windows`;
+    const sensorFine = (data.sensors || []).reduce((sum, sensor) => sum + (sensor.points || []).length, 0);
+    const sensorFineTotal = (data.sensors || []).reduce((sum, sensor) => sum + (sensor.points_total || 0), 0);
+    const sensorRoll = (data.sensors || []).reduce((sum, sensor) => sum + (sensor.rollups || []).length, 0);
+    const sensorRollTotal = (data.sensors || []).reduce((sum, sensor) => sum + (sensor.rollups_total || 0), 0);
+    const shownFine = Math.min(offset + (data.points || []).length + sensorFine, (data.points_total || 0) + sensorFineTotal);
+    const shownRoll = Math.min(offset + (data.rollups || []).length + sensorRoll, (data.rollups_total || 0) + sensorRollTotal);
+    count.textContent = `${shownFine} of ${(data.points_total || 0) + sensorFineTotal} five-minute points · ${shownRoll} of ${(data.rollups_total || 0) + sensorRollTotal} longer windows`;
   }
   dialog.dataset.offset = String(offset + 2000);
   const more = document.getElementById("power-history-more");
-  if (more) more.classList.toggle("hidden", !data.has_more);
+  const sensorMore = (data.sensors || []).some((sensor) => sensor.has_more);
+  if (more) more.classList.toggle("hidden", !(data.has_more || sensorMore));
 }
 
 window.loadOperateStatus = async function () {

@@ -899,10 +899,9 @@ def update_settings(hub: Hub, payload: dict[str, Any]) -> dict[str, Any]:
             raise WakeHubError("stale alert time must be between 60 and 86400 seconds")
         hub._write_setting("alert_stale_seconds", str(stale))
     if payload.get("alert_webhook_url") is not None:
-        url = str(payload["alert_webhook_url"] or "").strip()
-        if url and not (url.startswith("http://") or url.startswith("https://")):
-            raise WakeHubError("alert webhook must be an http or https URL")
-        hub._write_setting("alert_webhook_url", url)
+        from wakehub.alerts import validate_webhook_url
+
+        hub._write_setting("alert_webhook_url", validate_webhook_url(payload["alert_webhook_url"]))
     if payload.get("session_days") is not None:
         days = int(payload["session_days"])
         if days < 1 or days > 365:

@@ -1024,7 +1024,7 @@ def live_plug_sensors(hub: Hub, plug_id: int) -> list[dict[str, Any]]:
                 ident = int(str(key).split(":", 1)[1])
             except ValueError:
                 continue
-        sensors.append(_present_sensor(component, ident, reading, names.get(key) or "", unit, current=False))
+        sensors.append(_present_sensor(hub, component, ident, reading, names.get(key) or "", unit))
     sensors.sort(key=lambda item: (str(item.get("component")), int(item.get("id") or 0)))
     return sensors
 
@@ -1034,14 +1034,7 @@ def enrich_plug_sensors(hub: Hub, plug_id: int, status: dict[str, Any]) -> dict[
     names = _json_object(row["sensor_names"] if row else {})
     live = _json_object(row["live_sensors"] if row else {})
     unit = _temperature_unit(hub)
-    poll = 60
-    try:
-        from wakehub.inventory import public_settings
-
-        poll = int(public_settings(hub)["metrics_poll_seconds"])
-    except Exception:
-        poll = 60
-    stale_after = max(poll * 2, 120)
+    stale_after = _stale_after(hub)
     now = datetime.now(timezone.utc)
     enriched = []
     seen = set()
@@ -1059,42 +1052,49 @@ def enrich_plug_sensors(hub: Hub, plug_id: int, status: dict[str, Any]) -> dict[
         if metric and current.get(metric) is None and last.get(metric) is not None:
             current[metric] = last.get(metric)
             current["recorded_at"] = last.get("at")
-            current["stale"] = True
         elif metric and current.get(metric) is not None:
             current["recorded_at"] = utcnow()
-            current["stale"] = False
         elif metric:
             current["recorded_at"] = last.get("at")
-            current["stale"] = True
         current["name"] = names.get(key) or ""
         current["temperature_unit"] = unit
         if current.get("temperature_c") is not None:
             current["temperature"] = _display_temperature(current["temperature_c"], unit)
         if current.get("recorded_at"):
             current["age_seconds"] = max(0, int((now - _parse_stamp(current["recorded_at"])).total_seconds()))
-            if current["age_seconds"] > stale_after:
-                current["stale"] = True
+            current["stale"] = current["age_seconds"] >= stale_after
+        elif metric:
+            current["stale"] = True
         enriched.append(current)
     for key, reading in live.items():
         if key in seen or not isinstance(reading, dict):
             continue
         component = reading.get("component") or str(key).split(":")[0]
         ident = reading.get("id")
-        enriched.append(_present_sensor(component, ident, reading, names.get(key) or "", unit, current=False))
+        enriched.append(_present_sensor(hub, component, ident, reading, names.get(key) or "", unit))
     status["sensors"] = enriched
     status["temperature_unit"] = unit
     status["sensor_names"] = names
     return status
 
 
-def _present_sensor(component, ident, reading: dict, name: str, unit: str, *, current: bool) -> dict[str, Any]:
+def _stale_after(hub: Hub) -> int:
+    try:
+        from wakehub.alerts import alert_settings
+
+        return int(alert_settings(hub)["alert_stale_seconds"])
+    except Exception:
+        return 1800
+
+
+def _present_sensor(hub: Hub, component, ident, reading: dict, name: str, unit: str) -> dict[str, Any]:
     row = {
         "component": component,
         "id": ident,
         "name": name,
         "temperature_unit": unit,
         "recorded_at": reading.get("at"),
-        "stale": not current,
+        "stale": True,
     }
     if reading.get("temperature_c") is not None:
         row["temperature_c"] = reading["temperature_c"]
@@ -1103,6 +1103,7 @@ def _present_sensor(component, ident, reading: dict, name: str, unit: str, *, cu
         row["humidity"] = reading["humidity"]
     if row.get("recorded_at"):
         row["age_seconds"] = max(0, int((datetime.now(timezone.utc) - _parse_stamp(row["recorded_at"])).total_seconds()))
+        row["stale"] = row["age_seconds"] >= _stale_after(hub)
     return row
 
 
