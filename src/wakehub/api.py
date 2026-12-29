@@ -296,6 +296,7 @@ def create_app(hub: Hub) -> FastAPI:
 
     @app.get("/healthz", include_in_schema=False)
     def health() -> dict[str, str | int | bool]:
+        hub.refresh_disk_state()
         return {
             "status": "ok",
             "version": __version__,

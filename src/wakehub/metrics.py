@@ -36,7 +36,7 @@ def record(hub: Hub, source_kind: str, source_id: int, device_id: int | None, sa
     except Exception as exc:
         from wakehub.disk import is_full_error
 
-        if is_full_error(exc):
+        if is_full_error(exc) or (isinstance(exc, WakeHubError) and "disk is full" in str(exc)):
             hub.pause_logging()
             return
         raise

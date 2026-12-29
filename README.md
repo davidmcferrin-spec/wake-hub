@@ -4,7 +4,7 @@ Self-hosted power control for a home LAN. One process serves a web UI, a version
 
 The web UI requires a password. The API token is entered once, during first-run setup, and is then kept in an httpOnly cookie for 30 days (change the length in Settings). Signing out or rotating the token ends those sessions. The API and MCP always require a bearer token. Stored passwords are encrypted and are never returned.
 
-When the disk is full, login, the web UI, control, REST, and MCP keep working. Logging pauses until free space is back above 1 MB, then resumes. `GET /api/v1/settings` and `/healthz` report `logging_paused` and `free_bytes`.
+When the disk is full, login, the web UI, control, REST, and MCP keep working. Logging pauses below 5 MB free and resumes above 10 MB. `GET /api/v1/settings` and `/healthz` report `logging_paused` and `free_bytes`.
 
 ![Devices](docs/screenshots/devices.jpg)
 

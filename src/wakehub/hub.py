@@ -15,7 +15,7 @@ from typing import Any
 from wakehub.config import Settings
 from wakehub.crypto import decrypt, encrypt, load_cipher
 from wakehub.db import connect
-from wakehub.disk import RESERVE_BYTES, free_bytes, is_full_error
+from wakehub.disk import PAUSE_BYTES, RESUME_BYTES, free_bytes, is_full_error
 from wakehub.errors import WakeHubError
 
 log = logging.getLogger("wakehub")
@@ -31,24 +31,19 @@ class Hub:
         self._background_stop = threading.Event()
         self._workers: list[threading.Thread] = []
         self._closed = False
-        settings.data_dir.mkdir(parents=True, exist_ok=True)
-        settings.config_dir.mkdir(parents=True, exist_ok=True)
-        self.db = connect(settings.data_dir / "wakehub.sqlite3")
-        from wakehub.metrics import backfill_power_buckets
-
-        backfill_power_buckets(self)
-        self.cipher = load_cipher(settings.config_dir, settings.secret_key)
-        self.token = self._load_or_create_token()
-        self._ensure_cors_default()
-        self._abandon_running_scans()
-        from wakehub.controls import fold_linked_controls
-
-        fold_linked_controls(self)
-        self._attempts: dict[str, list[float]] = {}
-        self._attempt_lock = threading.Lock()
         self.logging_paused = False
         self._pause_noted = False
         self.memory_sessions: dict[str, str] = {}
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        settings.config_dir.mkdir(parents=True, exist_ok=True)
+        self.db = connect(settings.data_dir / "wakehub.sqlite3")
+        if getattr(connect, "disk_full", False) or self.free_space() < PAUSE_BYTES:
+            self.pause_logging()
+        self.cipher = load_cipher(settings.config_dir, settings.secret_key)
+        self.token = self._load_or_create_token()
+        self._boot_housekeeping()
+        self._attempts: dict[str, list[float]] = {}
+        self._attempt_lock = threading.Lock()
 
     @classmethod
     def open(cls, settings: Settings) -> Hub:
@@ -98,6 +93,19 @@ class Hub:
         self._write_setting("api_token", encrypt(self.cipher, token))
         self._publish_token(token)
         return token
+
+    def _boot_housekeeping(self) -> None:
+        from wakehub.controls import fold_linked_controls
+        from wakehub.metrics import backfill_power_buckets
+
+        for step in (backfill_power_buckets, self._ensure_cors_default, self._abandon_running_scans, fold_linked_controls):
+            try:
+                step(self) if step in {backfill_power_buckets, fold_linked_controls} else step()
+            except (OSError, sqlite3.Error, WakeHubError) as exc:
+                if is_full_error(exc):
+                    self.pause_logging()
+                    continue
+                raise
 
     def _abandon_running_scans(self) -> None:
         # The scan thread dies with the process. A leftover running row would block every later scan.
@@ -191,14 +199,18 @@ class Hub:
     def free_space(self) -> int:
         return free_bytes(self.settings.data_dir)
 
-    def space_ok(self) -> bool:
+    def refresh_disk_state(self) -> None:
         free = self.free_space()
-        if free < RESERVE_BYTES:
-            self.pause_logging()
-            return False
         if self.logging_paused:
-            self.resume_logging()
-        return True
+            if free >= RESUME_BYTES:
+                self.resume_logging()
+            return
+        if free < PAUSE_BYTES:
+            self.pause_logging()
+
+    def space_ok(self) -> bool:
+        self.refresh_disk_state()
+        return not self.logging_paused
 
     def pause_logging(self) -> None:
         self.logging_paused = True

@@ -123,7 +123,7 @@ def run_salvo(hub: Hub, salvo: str, *, confirm: bool, dry_run: bool, source: str
         if stopped:
             break
     envelope = _envelope(current, dry_run=False, stopped=stopped, steps=steps)
-    hub.write(
+    hub.write_log(
         "UPDATE salvos SET last_run = ? WHERE id = ?",
         (json.dumps({"ran_at": utcnow(), "stopped": stopped, "results": envelope["results"]}), current["id"]),
     )

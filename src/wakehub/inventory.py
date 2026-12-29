@@ -794,6 +794,7 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 def public_settings(hub: Hub) -> dict[str, Any]:
+    hub.refresh_disk_state()
     return {
         "ui_password_set": bool(hub.setting("ui_password")),
         "cors_origins": hub.cors_origins(),
