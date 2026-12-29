@@ -1212,7 +1212,7 @@ def remove_samsung(hub: Hub, samsung_id: int) -> None:
 def store_samsung_token(hub: Hub, samsung_id: int, token: str) -> None:
     if not token:
         return
-    hub.write(
+    hub.write_log(
         "UPDATE samsung_tvs SET token_enc = ?, updated_at = ? WHERE id = ?",
         (encrypt(hub.cipher, token), utcnow(), samsung_id),
     )

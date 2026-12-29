@@ -209,6 +209,7 @@ async function pollStatus(force) {
     if (state.page === "scan" && window.pollScan) await window.pollScan();
     if (state.page === "history" && window.pollHistory) await window.pollHistory();
     if (window.pollAlerts) await window.pollAlerts();
+    await pollDisk();
   } catch (_error) {
     /* a status poll leaves the page where the operator left it */
   } finally {
@@ -217,6 +218,24 @@ async function pollStatus(force) {
 }
 
 window.pollStatus = pollStatus;
+
+async function pollDisk() {
+  const banner = $("disk-banner");
+  if (!banner) return;
+  try {
+    const settings = await api("GET", "/api/v1/settings");
+    state.settings = settings;
+    if (!settings.logging_paused) {
+      banner.classList.add("hidden");
+      banner.textContent = "";
+      return;
+    }
+    banner.textContent = `Logging paused. ${settings.free_bytes} bytes free.`;
+    banner.classList.remove("hidden");
+  } catch (_error) {
+    /* a missed settings poll leaves the last disk banner in place */
+  }
+}
 
 function tagChips(tags) {
   return `<div class="tags">${(tags || []).map((tag) => {

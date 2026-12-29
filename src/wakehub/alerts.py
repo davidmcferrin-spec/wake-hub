@@ -241,7 +241,7 @@ def evaluate_plug(hub: Hub, row) -> list[dict[str, Any]]:
             cold = float(value) < float(low)
             warm = float(value) >= float(low) + HYSTERESIS_C
             changed.extend(_eval_kind(hub, row, key, "low", cold, float(value), label, delay, pending, now, clear_when=warm))
-    hub.write("UPDATE plugs SET alert_pending = ? WHERE id = ?", (json.dumps(pending), row["id"]))
+    hub.write_log("UPDATE plugs SET alert_pending = ? WHERE id = ?", (json.dumps(pending), row["id"]))
     return changed
 
 
@@ -253,7 +253,7 @@ def _clear_open(hub, row, key, kind, pending, now) -> list[dict[str, Any]]:
     )
     if not open_row:
         return []
-    hub.write(
+    hub.write_log(
         "UPDATE sensor_alerts SET cleared_at = ? WHERE id = ?",
         (now, open_row["id"]),
     )
@@ -272,7 +272,7 @@ def _eval_kind(hub, row, key, kind, bad, reading, label, delay, pending, now, *,
     if open_row:
         pending.pop(token, None)
         if clear_when:
-            hub.write(
+            hub.write_log(
                 "UPDATE sensor_alerts SET cleared_at = ?, reading_c = ? WHERE id = ?",
                 (now, reading, open_row["id"]),
             )
@@ -291,7 +291,7 @@ def _eval_kind(hub, row, key, kind, bad, reading, label, delay, pending, now, *,
     if waited < delay:
         return changed
     message = _message(kind, label, reading)
-    alert_id = hub.write(
+    alert_id = hub.write_log(
         """
         INSERT INTO sensor_alerts (plug_id, sensor_key, kind, started_at, reading_c, message)
         VALUES (?, ?, ?, ?, ?, ?)

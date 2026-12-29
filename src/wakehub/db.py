@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from wakehub.disk import is_full_error
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
     id INTEGER PRIMARY KEY,
@@ -355,50 +357,62 @@ def _migrate_power_rollups(conn: sqlite3.Connection) -> None:
 
 def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
+    existed = path.exists() and path.stat().st_size > 0
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(SCHEMA)
-    _migrate_power_rollups(conn)
-    _ensure_column(conn, "pdus", "insecure_tls", "INTEGER NOT NULL DEFAULT 0")
-    _ensure_column(conn, "pdus", "device_outlet_names", "TEXT NOT NULL DEFAULT '{}'")
-    _ensure_column(conn, "pdus", "outlet_names_error", "TEXT NOT NULL DEFAULT ''")
-    _ensure_column(conn, "plugs", "insecure_tls", "INTEGER NOT NULL DEFAULT 0")
-    _ensure_column(conn, "plugs", "firmware", "TEXT NOT NULL DEFAULT ''")
-    _ensure_column(conn, "plugs", "firmware_id", "TEXT NOT NULL DEFAULT ''")
-    _ensure_column(conn, "plugs", "firmware_status", "TEXT NOT NULL DEFAULT ''")
-    _ensure_column(conn, "plugs", "firmware_at", "TEXT")
-    _ensure_column(conn, "plugs", "live_watts", "REAL")
-    _ensure_column(conn, "plugs", "live_watts_at", "TEXT")
-    _ensure_column(conn, "plugs", "shelly_model", "TEXT NOT NULL DEFAULT ''")
-    _ensure_column(conn, "plugs", "shelly_profile", "TEXT NOT NULL DEFAULT ''")
-    _ensure_column(conn, "plugs", "shelly_gen", "INTEGER")
-    _ensure_column(conn, "plugs", "shelly_label", "TEXT NOT NULL DEFAULT ''")
-    _ensure_column(conn, "plugs", "sensor_names", "TEXT NOT NULL DEFAULT '{}'")
-    _ensure_column(conn, "plugs", "live_sensors", "TEXT NOT NULL DEFAULT '{}'")
-    _ensure_column(conn, "plugs", "sensor_alerts", "TEXT NOT NULL DEFAULT '{}'")
-    _ensure_column(conn, "plugs", "alert_pending", "TEXT NOT NULL DEFAULT '{}'")
-    _ensure_column(conn, "jetkvm_endpoints", "extension", "TEXT NOT NULL DEFAULT ''")
-    _ensure_column(conn, "jetkvm_endpoints", "poll_metrics", "INTEGER NOT NULL DEFAULT 0")
-    _ensure_column(conn, "jetkvm_endpoints", "username", "TEXT NOT NULL DEFAULT ''")
-    for table in ("pdus", "amt_endpoints", "jetkvm_endpoints", "plugs", "ups_cards", "rokus", "samsung_tvs"):
-        _ensure_column(conn, table, "credential_profile_id", "INTEGER")
-        _ensure_column(conn, table, "host_key", "TEXT")
-        _ensure_column(conn, table, "tags", "TEXT NOT NULL DEFAULT '[]'")
-    _ensure_column(conn, "devices", "power_method", "TEXT NOT NULL DEFAULT 'auto'")
-    _ensure_column(conn, "devices", "reach_timeout_set", "INTEGER NOT NULL DEFAULT 0")
-    _ensure_column(conn, "devices", "host_key", "TEXT")
-    _ensure_column(conn, "devices", "mac_key", "TEXT")
-    from wakehub.identity import migrate_identity
+    try:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(SCHEMA)
+        _migrate_power_rollups(conn)
+        _ensure_column(conn, "pdus", "insecure_tls", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "pdus", "device_outlet_names", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "pdus", "outlet_names_error", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "plugs", "insecure_tls", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "plugs", "firmware", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "plugs", "firmware_id", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "plugs", "firmware_status", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "plugs", "firmware_at", "TEXT")
+        _ensure_column(conn, "plugs", "live_watts", "REAL")
+        _ensure_column(conn, "plugs", "live_watts_at", "TEXT")
+        _ensure_column(conn, "plugs", "shelly_model", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "plugs", "shelly_profile", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "plugs", "shelly_gen", "INTEGER")
+        _ensure_column(conn, "plugs", "shelly_label", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "plugs", "sensor_names", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "plugs", "live_sensors", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "plugs", "sensor_alerts", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "plugs", "alert_pending", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "jetkvm_endpoints", "extension", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "jetkvm_endpoints", "poll_metrics", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "jetkvm_endpoints", "username", "TEXT NOT NULL DEFAULT ''")
+        for table in ("pdus", "amt_endpoints", "jetkvm_endpoints", "plugs", "ups_cards", "rokus", "samsung_tvs"):
+            _ensure_column(conn, table, "credential_profile_id", "INTEGER")
+            _ensure_column(conn, table, "host_key", "TEXT")
+            _ensure_column(conn, table, "tags", "TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "devices", "power_method", "TEXT NOT NULL DEFAULT 'auto'")
+        _ensure_column(conn, "devices", "reach_timeout_set", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "devices", "host_key", "TEXT")
+        _ensure_column(conn, "devices", "mac_key", "TEXT")
+        from wakehub.identity import migrate_identity
 
-    migrate_identity(conn)
-    _ensure_column(conn, "salvos", "slug", "TEXT")
-    _ensure_column(conn, "salvos", "last_run", "TEXT")
-    _backfill_salvo_slugs(conn)
-    # Office and office used to be stored as two tags. Keep the oldest spelling.
-    from wakehub.tags import migrate_tag_case
+        migrate_identity(conn)
+        _ensure_column(conn, "salvos", "slug", "TEXT")
+        _ensure_column(conn, "salvos", "last_run", "TEXT")
+        _backfill_salvo_slugs(conn)
+        # Office and office used to be stored as two tags. Keep the oldest spelling.
+        from wakehub.tags import migrate_tag_case
 
-    migrate_tag_case(conn)
-    conn.commit()
+        migrate_tag_case(conn)
+        conn.commit()
+    except (OSError, sqlite3.Error) as exc:
+        if existed and is_full_error(exc):
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            connect.disk_full = True
+            return conn
+        raise
+    connect.disk_full = False
     return conn

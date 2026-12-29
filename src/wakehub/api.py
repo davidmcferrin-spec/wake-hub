@@ -295,8 +295,14 @@ def create_app(hub: Hub) -> FastAPI:
         return FileResponse(STATIC / "index.html")
 
     @app.get("/healthz", include_in_schema=False)
-    def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
+    def health() -> dict[str, str | int | bool]:
+        hub.refresh_disk_state()
+        return {
+            "status": "ok",
+            "version": __version__,
+            "logging_paused": bool(hub.logging_paused),
+            "free_bytes": hub.free_space(),
+        }
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon() -> Response:

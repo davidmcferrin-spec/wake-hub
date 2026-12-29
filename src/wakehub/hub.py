@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import secrets
+import sqlite3
 import threading
 import time
 from contextlib import contextmanager
@@ -14,6 +15,7 @@ from typing import Any
 from wakehub.config import Settings
 from wakehub.crypto import decrypt, encrypt, load_cipher
 from wakehub.db import connect
+from wakehub.disk import PAUSE_BYTES, RESUME_BYTES, free_bytes, is_full_error
 from wakehub.errors import WakeHubError
 
 log = logging.getLogger("wakehub")
@@ -29,19 +31,17 @@ class Hub:
         self._background_stop = threading.Event()
         self._workers: list[threading.Thread] = []
         self._closed = False
+        self.logging_paused = False
+        self._pause_noted = False
+        self.memory_sessions: dict[str, str] = {}
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         settings.config_dir.mkdir(parents=True, exist_ok=True)
         self.db = connect(settings.data_dir / "wakehub.sqlite3")
-        from wakehub.metrics import backfill_power_buckets
-
-        backfill_power_buckets(self)
+        if getattr(connect, "disk_full", False) or self.free_space() < PAUSE_BYTES:
+            self.pause_logging()
         self.cipher = load_cipher(settings.config_dir, settings.secret_key)
         self.token = self._load_or_create_token()
-        self._ensure_cors_default()
-        self._abandon_running_scans()
-        from wakehub.controls import fold_linked_controls
-
-        fold_linked_controls(self)
+        self._boot_housekeeping()
         self._attempts: dict[str, list[float]] = {}
         self._attempt_lock = threading.Lock()
 
@@ -94,6 +94,19 @@ class Hub:
         self._publish_token(token)
         return token
 
+    def _boot_housekeeping(self) -> None:
+        from wakehub.controls import fold_linked_controls
+        from wakehub.metrics import backfill_power_buckets
+
+        for step in (backfill_power_buckets, self._ensure_cors_default, self._abandon_running_scans, fold_linked_controls):
+            try:
+                step(self) if step in {backfill_power_buckets, fold_linked_controls} else step()
+            except (OSError, sqlite3.Error, WakeHubError) as exc:
+                if is_full_error(exc):
+                    self.pause_logging()
+                    continue
+                raise
+
     def _abandon_running_scans(self) -> None:
         # The scan thread dies with the process. A leftover running row would block every later scan.
         now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -109,12 +122,16 @@ class Hub:
 
     def _write_setting(self, key: str, value: str) -> None:
         with self.lock:
-            self.db.execute(
-                "INSERT INTO settings (key, value) VALUES (?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (key, value),
-            )
-            self.db.commit()
+            try:
+                self.db.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, value),
+                )
+                self.db.commit()
+            except (OSError, sqlite3.Error) as exc:
+                self._note_disk_error(exc)
+                raise WakeHubError("disk is full") from exc
 
     def setting(self, key: str, default: str | None = None) -> str | None:
         with self.lock:
@@ -134,17 +151,22 @@ class Hub:
     def _publish_token(self, token: str) -> None:
         # The file is how an operator completes first-run setup. The log line is the same secret.
         path = self.settings.config_dir / "token"
-        path.write_text(token + "\n", encoding="utf-8")
-        os.chmod(path, 0o600)
-        log.info("API token written to %s", path)
-        log.info("Wake Hub API token: %s", token)
+        try:
+            path.write_text(token + "\n", encoding="utf-8")
+            os.chmod(path, 0o600)
+            log.info("API token written to %s", path)
+            log.info("Wake Hub API token: %s", token)
+        except OSError as exc:
+            self._note_disk_error(exc)
+            log.info("Wake Hub API token: %s", token)
 
     def rotate_token(self) -> str:
         token = secrets.token_urlsafe(32)
         self._write_setting("api_token", encrypt(self.cipher, token))
         self.token = token
         self._publish_token(token)
-        self.write("DELETE FROM ui_sessions")
+        self.memory_sessions.clear()
+        self.write_log("DELETE FROM ui_sessions")
         return token
 
     def note_attempt(self, key: str, *, ok: bool) -> None:
@@ -174,23 +196,86 @@ class Hub:
                 return None
             return self.db.execute(sql, params).fetchone()
 
+    def free_space(self) -> int:
+        return free_bytes(self.settings.data_dir)
+
+    def refresh_disk_state(self) -> None:
+        free = self.free_space()
+        if self.logging_paused:
+            if free >= RESUME_BYTES:
+                self.resume_logging()
+            return
+        if free < PAUSE_BYTES:
+            self.pause_logging()
+
+    def space_ok(self) -> bool:
+        self.refresh_disk_state()
+        return not self.logging_paused
+
+    def pause_logging(self) -> None:
+        self.logging_paused = True
+        if not self._pause_noted:
+            self._pause_noted = True
+            log.warning("disk is full; logging paused with %s bytes free", self.free_space())
+
+    def resume_logging(self) -> None:
+        if self.logging_paused:
+            log.info("disk space recovered; logging resumed")
+        self.logging_paused = False
+        self._pause_noted = False
+
+    def _note_disk_error(self, exc: BaseException) -> None:
+        if is_full_error(exc):
+            self.pause_logging()
+            return
+        raise exc
+
+    def write_log(self, sql: str, params: tuple[Any, ...] = ()) -> int:
+        if not self.space_ok():
+            return 0
+        try:
+            return self.write(sql, params)
+        except (OSError, sqlite3.Error, WakeHubError) as exc:
+            if is_full_error(exc) or (isinstance(exc, WakeHubError) and "disk is full" in str(exc)):
+                self.pause_logging()
+                return 0
+            raise
+
     def write(self, sql: str, params: tuple[Any, ...] = ()) -> int:
         with self.lock:
             if self._skip_locked():
                 return 0
-            cursor = self.db.execute(sql, params)
-            if self._tx_depth() == 0:
-                self.db.commit()
-            return int(cursor.lastrowid or 0)
+            try:
+                cursor = self.db.execute(sql, params)
+                if self._tx_depth() == 0:
+                    self.db.commit()
+                return int(cursor.lastrowid or 0)
+            except (OSError, sqlite3.Error) as exc:
+                if self._tx_depth() == 0:
+                    try:
+                        self.db.rollback()
+                    except sqlite3.Error:
+                        pass
+                self._note_disk_error(exc)
+                raise WakeHubError("disk is full") from exc
 
     def write_many(self, statements: list[tuple[str, tuple[Any, ...]]]) -> None:
         with self.lock:
             if self._skip_locked():
                 return
-            for sql, params in statements:
-                self.db.execute(sql, params)
-            if self._tx_depth() == 0:
-                self.db.commit()
+            try:
+                for sql, params in statements:
+                    self.db.execute(sql, params)
+                if self._tx_depth() == 0:
+                    self.db.commit()
+            except (OSError, sqlite3.Error) as exc:
+                if self._tx_depth() == 0:
+                    try:
+                        self.db.rollback()
+                    except sqlite3.Error:
+                        pass
+                self._note_disk_error(exc)
+                raise WakeHubError("disk is full") from exc
 
     def _tx_depth(self) -> int:
         return int(getattr(self._tx, "depth", 0) or 0)
@@ -222,10 +307,15 @@ class Hub:
                         self.db.commit()
                         callbacks = list(local.callbacks)
                         local.callbacks = []
-                except BaseException:
+                except BaseException as exc:
                     if local.depth == 1:
-                        self.db.rollback()
+                        try:
+                            self.db.rollback()
+                        except sqlite3.Error:
+                            pass
                         local.callbacks = []
+                    if is_full_error(exc):
+                        self.pause_logging()
                     raise
         finally:
             local.depth -= 1

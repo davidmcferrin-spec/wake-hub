@@ -571,7 +571,7 @@ def record_action(
 ) -> None:
     if source not in {"ui", "api", "mcp"}:
         source = "api"
-    hub.write(
+    hub.write_log(
         """
         INSERT INTO actions (
             created_at, source, device_id, target_kind, target_id, target_name, action, ok, detail
@@ -794,6 +794,7 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 def public_settings(hub: Hub) -> dict[str, Any]:
+    hub.refresh_disk_state()
     return {
         "ui_password_set": bool(hub.setting("ui_password")),
         "cors_origins": hub.cors_origins(),
@@ -812,6 +813,8 @@ def public_settings(hub: Hub) -> dict[str, Any]:
         "default_wake_timeout": float(hub.setting("default_wake_timeout", "30") or 30),
         "control_merges": _control_merges(hub),
         "duplicate_records": _duplicate_records(hub),
+        "logging_paused": bool(hub.logging_paused),
+        "free_bytes": hub.free_space(),
     }
 
 
