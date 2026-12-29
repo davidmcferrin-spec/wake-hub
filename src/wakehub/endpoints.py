@@ -169,6 +169,10 @@ def public_plug(row) -> dict[str, Any]:
         "firmware_status": (row["firmware_status"] or "unread") if row["kind"] == "shelly" else "",
         "power_w": row["live_watts"],
         "power_w_at": row["live_watts_at"],
+        "shelly_model": row["shelly_model"] or "",
+        "shelly_profile": row["shelly_profile"] or "",
+        "shelly_gen": row["shelly_gen"],
+        "shelly_label": row["shelly_label"] or "",
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -769,6 +773,8 @@ def add_plug(hub: Hub, payload: dict[str, Any]) -> dict[str, Any]:
     bind_identity(hub, "plug", item_id, fields["host"])
     remember_profile(hub, "plugs", item_id, payload)
     _apply_tags(hub, "plugs", item_id, payload)
+    if kind == "shelly":
+        remember_shelly(hub, item_id)
     return present_plug(hub, _row(hub, "plug", item_id))
 
 
@@ -804,6 +810,8 @@ def update_plug(hub: Hub, plug_id: int, payload: dict[str, Any]) -> dict[str, An
     bind_identity(hub, "plug", plug_id, host)
     remember_profile(hub, "plugs", plug_id, payload)
     _apply_tags(hub, "plugs", plug_id, payload)
+    if kind == "shelly":
+        remember_shelly(hub, plug_id)
     return present_plug(hub, _row(hub, "plug", plug_id))
 
 
@@ -813,6 +821,23 @@ def remove_plug(hub: Hub, plug_id: int) -> None:
 
     detach(hub, "plug", plug_id)
     hub.write("DELETE FROM plugs WHERE id = ?", (plug_id,))
+
+
+def remember_shelly(hub: Hub, plug_id: int) -> dict | None:
+    row, client = plug_client(hub, plug_id)
+    if hasattr(client, "_http"):
+        client._http.timeout = 1.5
+    if row["kind"] != "shelly":
+        return None
+    try:
+        info = client.identify()
+    except Exception:
+        return None
+    hub.write(
+        "UPDATE plugs SET shelly_model = ?, shelly_profile = ?, shelly_gen = ?, shelly_label = ? WHERE id = ?",
+        (info.get("model") or "", info.get("profile") or "", info.get("generation"), info.get("label") or "", plug_id),
+    )
+    return info
 
 
 def plug_client(hub: Hub, plug_id: int):

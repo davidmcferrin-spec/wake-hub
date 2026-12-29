@@ -535,17 +535,19 @@ window.hardwareControls = function (kind, item, full) {
     }) : "";
     const more = full ? `
         <button type="button" class="ghost" data-cap="plug_status" data-fields="" data-id="${id}">Read status</button>
-        <button type="button" class="ghost" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="toggle">Toggle</button>
-        <button type="button" class="danger" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="cycle">Cycle</button>` : `
+        <button type="button" class="ghost" data-cap="plug_power" data-fields="action,brightness,channel,component,confirm,ct,cycle_seconds,rgb,white" data-id="${id}" data-action="toggle">Toggle</button>
+        <button type="button" class="danger" data-cap="plug_power" data-fields="action,brightness,channel,component,confirm,ct,cycle_seconds,rgb,white" data-id="${id}" data-action="cycle">Cycle</button>` : `
         <button type="button" class="ghost" data-cap="plug_status" data-fields="" data-id="${id}">Status</button>`;
     return `
       ${statusPill(`plug-${id}`, "Checking")}
       ${typeof liveWatts === "function" ? liveWatts(id, item.power_w, item.power_w_at) : ""}
+      ${item.shelly_label || item.shelly_profile ? `<p class="sub" data-shelly-model="plug-${id}">${escapeHtml([item.shelly_label, item.shelly_profile].filter(Boolean).join(" · "))}</p>` : ""}
+      <div class="shelly-channels" data-shelly-channels="plug-${id}"></div>
       <div id="plug-log-${id}">${meter}</div>
       ${typeof historyButton === "function" ? historyButton(id) : ""}
       <div class="row-actions">
-        <button type="button" class="primary" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="on">On</button>
-        <button type="button" class="danger" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="off">Off</button>
+        <button type="button" class="primary" data-cap="plug_power" data-fields="action,brightness,channel,component,confirm,ct,cycle_seconds,rgb,white" data-id="${id}" data-action="on">On</button>
+        <button type="button" class="danger" data-cap="plug_power" data-fields="action,brightness,channel,component,confirm,ct,cycle_seconds,rgb,white" data-id="${id}" data-action="off">Off</button>
         ${more}
       </div>`;
   }
@@ -630,6 +632,82 @@ function markFresh(node) {
   if (!node) return;
   node.dataset.amtFresh = "1";
   node.dataset.freshAt = String(Date.now());
+}
+
+function paintShelly(id, data) {
+  const label = [data.label, data.profile, data.pill_mode].filter(Boolean).join(" · ");
+  document.querySelectorAll(`[data-shelly-model="plug-${id}"]`).forEach((node) => {
+    if (label) node.textContent = label;
+  });
+  document.querySelectorAll(`[data-shelly-channels="plug-${id}"]`).forEach((root) => {
+    const channels = data.channels || [];
+    const sensors = data.sensors || [];
+    if (!channels.length && !sensors.length && data.controllable !== false) {
+      root.innerHTML = "";
+      return;
+    }
+    const signature = channels.map((channel) => `${channel.component}:${channel.id}`).join(",") + "|" + sensors.map((sensor) => `${sensor.component}:${sensor.id}`).join(",") + (data.controllable === false ? "|ro" : "");
+    if (root.dataset.signature !== signature) {
+      root.dataset.signature = signature;
+      root.innerHTML = channels.map((channel) => shellyChannelHtml(id, channel)).join("") + sensors.map(shellySensorHtml).join("") + (data.controllable === false ? `<p class="sub">No switch output in this mode.</p>` : "");
+    }
+    channels.forEach((channel) => {
+      const row = root.querySelector(`[data-channel-row="${channel.component}-${channel.id}"]`);
+      if (!row) return;
+      const watts = row.querySelector("[data-channel-watts]");
+      if (watts) watts.textContent = typeof channel.power_w === "number" ? `${channel.power_w} W` : "";
+      const state = row.querySelector("[data-channel-state]");
+      if (state) state.textContent = channel.on ? "On" : "Off";
+      row.querySelectorAll("input").forEach((input) => {
+        if (document.activeElement === input) return;
+        if (input.dataset.field === "brightness" && channel.brightness != null) input.value = channel.brightness;
+        if (input.dataset.field === "white" && channel.white != null) input.value = channel.white;
+        if (input.dataset.field === "ct" && channel.ct != null) input.value = channel.ct;
+        if (input.dataset.field === "rgb" && Array.isArray(channel.rgb)) input.value = rgbHex(channel.rgb);
+      });
+    });
+    sensors.forEach((sensor) => {
+      const node = root.querySelector(`[data-sensor="${sensor.component}-${sensor.id}"]`);
+      if (node) node.textContent = sensorText(sensor);
+    });
+  });
+}
+
+function shellyChannelHtml(plugId, channel) {
+  const fields = "action,brightness,channel,component,confirm,ct,cycle_seconds,rgb,white";
+  const bright = channel.component === "switch" ? "" : `<label>Level <input data-field="brightness" type="range" min="0" max="100" value="${channel.brightness ?? 0}" aria-label="Brightness"></label>`;
+  const color = channel.component === "rgb" || channel.component === "rgbw" ? `<label>Color <input data-field="rgb" type="color" value="${rgbHex(channel.rgb || [0, 0, 0])}" aria-label="Color"></label>` : "";
+  const white = channel.component === "rgbw" ? `<label>White <input data-field="white" type="range" min="0" max="255" value="${channel.white ?? 0}" aria-label="White"></label>` : "";
+  const ct = channel.component === "cct" ? `<label>K <input data-field="ct" type="number" value="${channel.ct ?? ""}" aria-label="Color temperature"></label>` : "";
+  return `<div class="shelly-channel" data-channel-row="${channel.component}-${channel.id}">
+    <span class="sub">${escapeHtml(channelTitle(channel))}</span>
+    <span class="sub" data-channel-state>${channel.on ? "On" : "Off"}</span>
+    <button type="button" class="ghost" data-cap="plug_power" data-fields="${fields}" data-id="${plugId}" data-action="on" data-channel="${channel.id}" data-component="${channel.component}">On</button>
+    <button type="button" class="ghost" data-cap="plug_power" data-fields="${fields}" data-id="${plugId}" data-action="off" data-channel="${channel.id}" data-component="${channel.component}">Off</button>
+    ${bright}${color}${white}${ct}
+    <span class="sub" data-channel-watts>${typeof channel.power_w === "number" ? `${channel.power_w} W` : ""}</span>
+  </div>`;
+}
+
+function shellySensorHtml(sensor) {
+  return `<p class="sub" data-sensor="${sensor.component}-${sensor.id}">${escapeHtml(sensorText(sensor))}</p>`;
+}
+
+function channelTitle(channel) {
+  const names = { light: "Light", rgb: "Color", rgbw: "Color", cct: "White", switch: "Switch" };
+  return `${names[channel.component] || channel.component} ${Number(channel.id) + 1}`;
+}
+
+function rgbHex(rgb) {
+  return `#${rgb.slice(0, 3).map((value) => Number(value).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function sensorText(sensor) {
+  if (sensor.component === "temperature") return sensor.temperature_c == null ? "Temperature unavailable" : `${sensor.temperature_c} °C`;
+  if (sensor.component === "humidity") return sensor.humidity == null ? "Humidity unavailable" : `${sensor.humidity}% humidity`;
+  if (sensor.component === "voltmeter") return sensor.voltage_v == null ? "Voltage unavailable" : `${sensor.voltage_v} V`;
+  if (sensor.component === "input") return sensor.state == null ? "Input" : sensor.state ? "Input on" : "Input off";
+  return sensor.component;
 }
 
 function paintPlugWatts(id, watts, at, failed) {
@@ -738,6 +816,7 @@ window.loadOperateStatus = async function () {
       } else if (job.kind === "plug") {
         label = data.on ? "On" : "Off";
         paintPlugWatts(job.id, data.power_w, data.power_w_at, false);
+        paintShelly(job.id, data);
       }
       if (job.node) {
         paintLive(job.node, label);
@@ -1268,6 +1347,7 @@ window.handlePowerCap = async function handlePowerCap(button) {
         throw error;
       }
       paintPlugWatts(id, data.power_w, data.power_w_at, false);
+      paintShelly(id, data);
       const pill = document.querySelector(`[data-live-status="plug-${id}"]`);
       if (pill) {
         paintLive(pill, data.on ? "On" : "Off");
@@ -1277,7 +1357,11 @@ window.handlePowerCap = async function handlePowerCap(button) {
     } else if (cap === "plug_power") {
       const action = button.dataset.action;
       if ((action === "off" || action === "cycle") && !window.confirm(`${action === "off" ? "Turn off" : "Cycle"} ${hardwareName("plug", id, "plug")}?`)) return true;
-      await api("POST", `/api/v1/plugs/${id}/power`, { action, confirm: action === "off" || action === "cycle" });
+      const body = { action, confirm: action === "off" || action === "cycle" };
+      if (button.dataset.channel !== undefined && button.dataset.channel !== "") body.channel = Number(button.dataset.channel);
+      if (button.dataset.component) body.component = button.dataset.component;
+      await api("POST", `/api/v1/plugs/${id}/power`, body);
+      if (window.pollStatus) window.pollStatus(true);
     } else if (cap === "ups_status") {
       const data = await api("GET", `/api/v1/ups/${id}/status`);
       showBanner(`${data.output_status}, load ${data.load_pct ?? "?"}%`);
@@ -1589,6 +1673,25 @@ document.getElementById("power-history").addEventListener("click", (event) => {
   const box = dialog.getBoundingClientRect();
   const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
   if (!inside) dialog.close();
+});
+
+document.addEventListener("change", (event) => {
+  const input = event.target;
+  const row = input && input.closest && input.closest(".shelly-channel");
+  if (!row || !input.dataset.field) return;
+  const button = row.querySelector("button[data-cap=plug_power]");
+  if (!button) return;
+  const body = { action: "set", confirm: false, channel: Number(button.dataset.channel), component: button.dataset.component };
+  if (input.dataset.field === "brightness") body.brightness = Number(input.value);
+  if (input.dataset.field === "white") body.white = Number(input.value);
+  if (input.dataset.field === "ct") body.ct = Number(input.value);
+  if (input.dataset.field === "rgb") {
+    const hex = input.value.replace("#", "");
+    body.rgb = [0, 2, 4].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
+  }
+  api("POST", `/api/v1/plugs/${button.dataset.id}/power`, body).then(() => {
+    if (window.pollStatus) window.pollStatus(true);
+  }).catch((error) => showBanner(error.message, true));
 });
 
 document.addEventListener("change", (event) => {

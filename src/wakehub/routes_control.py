@@ -202,6 +202,12 @@ class PlugPowerIn(BaseModel):
     action: str
     confirm: bool = False
     cycle_seconds: float = 5
+    channel: int | None = None
+    component: str | None = None
+    brightness: float | None = None
+    rgb: list[int] | None = None
+    white: float | None = None
+    ct: float | None = None
 
 
 class UpsIn(BaseModel):
@@ -570,6 +576,12 @@ def control_router() -> APIRouter:
             confirm=body.confirm,
             source=request_source(request),
             cycle_seconds=body.cycle_seconds,
+            channel=body.channel,
+            component=body.component,
+            brightness=body.brightness,
+            rgb=body.rgb,
+            white=body.white,
+            ct=body.ct,
         )
 
     @router.get("/ups", tags=["ups"])

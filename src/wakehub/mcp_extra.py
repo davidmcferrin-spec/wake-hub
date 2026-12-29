@@ -201,9 +201,9 @@ def register(server) -> None:
 
     @server.tool()
     @expose
-    def plug_power(plug_id: int, action: str, confirm: bool = False, cycle_seconds: float = 5) -> dict[str, Any]:
-        """Switch a plug. action is on, off, toggle or cycle. off, cycle, and a toggle that would turn the plug off require confirm=true."""
-        return actions.plug_power(get_hub(), plug_id, action, confirm=confirm, source="mcp", cycle_seconds=cycle_seconds)
+    def plug_power(plug_id: int, action: str, confirm: bool = False, cycle_seconds: float = 5, channel: int | None = None, component: str | None = None, brightness: float | None = None, rgb: list[int] | None = None, white: float | None = None, ct: float | None = None) -> dict[str, Any]:
+        """Switch a plug or a Shelly light channel. action is on, off, toggle, cycle, or set. channel and component select one output. brightness is 0-100. rgb is [red, green, blue] from 0 to 255. white is 0-255. ct is color temperature in Kelvin. off, cycle, and a toggle that would turn the output off require confirm=true."""
+        return actions.plug_power(get_hub(), plug_id, action, confirm=confirm, source="mcp", cycle_seconds=cycle_seconds, channel=channel, component=component, brightness=brightness, rgb=rgb, white=white, ct=ct)
 
     @server.tool()
     @expose

@@ -29,7 +29,7 @@ from wakehub.tags import canonical_tags, has_tags
 from wakehub.hub import Hub
 from wakehub.inventory import _get_row, _require_enabled, record_action, wake_device
 
-PLUG_ACTIONS = {"on", "off", "toggle", "cycle"}
+PLUG_ACTIONS = {"on", "off", "toggle", "cycle", "set"}
 PDU_ACTIONS = {"on", "off", "reboot", "cycle"}
 DEVICE_ACTIONS = {"on", "off", "cycle", "reboot", "shutdown"}
 
@@ -564,18 +564,53 @@ def tag_action(hub: Hub, tags: list[str], action: str, *, confirm: bool, source:
     return {"action": action, "tags": wanted, "matched": len(results), "results": results}
 
 
-def plug_power(hub: Hub, plug_id: int, action: str, *, confirm: bool, source: str, cycle_seconds: float = 5) -> dict[str, Any]:
+def plug_power(
+    hub: Hub,
+    plug_id: int,
+    action: str,
+    *,
+    confirm: bool,
+    source: str,
+    cycle_seconds: float = 5,
+    channel: int | None = None,
+    component: str | None = None,
+    brightness: float | None = None,
+    rgb: list | None = None,
+    white: float | None = None,
+    ct: float | None = None,
+) -> dict[str, Any]:
     if action not in PLUG_ACTIONS:
-        raise WakeHubError("plug action must be on, off, toggle, or cycle")
+        raise WakeHubError("plug action must be on, off, toggle, cycle, or set")
     if action in {"off", "cycle"}:
         require_confirm("off" if action == "off" else "cycle", confirm)
     row, client = plug_client(hub, plug_id)
+    try:
+        profile = row["shelly_profile"] or ""
+    except (KeyError, IndexError):
+        profile = ""
+    lighting = row["kind"] == "shelly" and hasattr(client, "apply") and (channel is not None or component or brightness is not None or rgb is not None or white is not None or ct is not None or action == "set")
     try:
         if action == "toggle":
             current = client.status()
             if current.get("on"):
                 require_confirm("off", confirm)
-        if action == "on":
+        if lighting or (row["kind"] == "shelly" and (profile or "") not in {"", "switch"}):
+            if action == "cycle":
+                client.apply("off", channel=channel, component=component)
+                time.sleep(cycle_seconds)
+                result = client.apply("on", channel=channel, component=component)
+                result["cycled"] = True
+            else:
+                result = client.apply(
+                    action,
+                    channel=channel,
+                    component=component,
+                    brightness=brightness,
+                    rgb=rgb,
+                    white=white,
+                    ct=ct,
+                )
+        elif action == "on":
             result = client.set_on(True)
         elif action == "off":
             result = client.set_on(False)
@@ -585,6 +620,8 @@ def plug_power(hub: Hub, plug_id: int, action: str, *, confirm: bool, source: st
             else:
                 current = client.status()
                 result = client.set_on(not bool(current.get("on")))
+        elif action == "set":
+            raise WakeHubError("set needs a Shelly light, color, or color-temperature channel")
         else:
             client.set_on(False)
             time.sleep(cycle_seconds)
@@ -613,13 +650,21 @@ def plug_status(hub: Hub, plug_id: int) -> dict[str, Any]:
     stored = hub.query_one("SELECT live_watts_at FROM plugs WHERE id = ?", (plug_id,))
     status["power_w_at"] = stored["live_watts_at"] if stored and status["power_w"] is not None else None
     if row["kind"] == "shelly":
+        from wakehub.endpoints import remember_shelly
         from wakehub.metrics import _plug_firmware, remember_firmware
 
+        remember_shelly(hub, plug_id)
         try:
             remember_firmware(hub, plug_id, client.firmware())
         except Exception:
             remember_firmware(hub, plug_id, None)
         status.update(_plug_firmware(hub, plug_id))
+        stored = hub.query_one("SELECT shelly_model, shelly_profile, shelly_gen, shelly_label FROM plugs WHERE id = ?", (plug_id,))
+        if stored:
+            status.setdefault("model", stored["shelly_model"] or "")
+            status.setdefault("profile", stored["shelly_profile"] or "")
+            status.setdefault("generation", stored["shelly_gen"])
+            status.setdefault("label", stored["shelly_label"] or "")
     return status
 
 

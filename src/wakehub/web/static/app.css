@@ -490,6 +490,13 @@ body:has(.more .menu:not(.hidden)) .banner {
   flex-wrap: wrap;
 }
 
+.shelly-channels { display: flex; flex-direction: column; gap: 0.45rem; margin: 0.35rem 0; }
+.shelly-channel { display: flex; flex-wrap: wrap; gap: 0.35rem 0.6rem; align-items: center; }
+.shelly-channel label { display: flex; gap: 0.3rem; align-items: center; margin: 0; font-size: 0.85rem; color: var(--muted); }
+.shelly-channel input[type="range"] { width: 6.5rem; }
+.shelly-channel input[type="color"] { width: 2rem; height: 1.6rem; padding: 0; border: 0; background: none; }
+.shelly-channel input[type="number"] { width: 4.5rem; }
+
 .power-history .log { overflow: auto; max-height: 50vh; }
 
 .power-history table { width: 100%; border-collapse: collapse; }
