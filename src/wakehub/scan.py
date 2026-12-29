@@ -564,7 +564,12 @@ def _fingerprint(ip: str, mac: str, mdns: list[str] | None = None) -> tuple[list
         kinds.append("amt")
     if 9999 in ports:
         kinds.append("kasa")
-    http = _http_kinds(ip)
+    probed = _http_kinds(ip)
+    shelly = None
+    if isinstance(probed, tuple):
+        http, shelly = probed
+    else:
+        http = probed
     for kind in http:
         if kind not in kinds:
             kinds.append(kind)
@@ -574,7 +579,6 @@ def _fingerprint(ip: str, mac: str, mdns: list[str] | None = None) -> tuple[list
         kinds.append("roku")
     suggestion = suggest(vendor=vendor(mac), mac=mac, ports=ports, http_kinds=http, mdns=mdns or [])
     detail = {"ports": sorted(ports), "suggestion": suggestion}
-    shelly = _SHELLY_SEEN.pop(ip, None)
     if shelly:
         detail["shelly"] = shelly
         if suggestion.get("type") == "shelly" and shelly.get("label"):
@@ -600,10 +604,7 @@ def _port_open(ip: str, port: int) -> bool:
         return False
 
 
-_SHELLY_SEEN: dict[str, dict] = {}
-
-
-def _remember_shelly(ip: str, text: str) -> None:
+def _shelly_scan_meta(ip: str, text: str) -> dict | None:
     import json
 
     from wakehub.clients.shelly import parse_shelly_info
@@ -611,7 +612,7 @@ def _remember_shelly(ip: str, text: str) -> None:
     try:
         info = parse_shelly_info(json.loads(text))
     except json.JSONDecodeError:
-        return
+        return None
     profile = info.get("profile") or ""
     try:
         with httpx.Client(timeout=0.6, verify=True) as client:
@@ -622,7 +623,7 @@ def _remember_shelly(ip: str, text: str) -> None:
                 profile = infer_profile(profile, config_components(config.json()))
     except (httpx.HTTPError, json.JSONDecodeError, ValueError):
         profile = profile
-    _SHELLY_SEEN[ip] = {
+    return {
         "model": info.get("model") or "",
         "generation": info.get("generation"),
         "profile": profile,
@@ -631,8 +632,9 @@ def _remember_shelly(ip: str, text: str) -> None:
     }
 
 
-def _http_kinds(ip: str) -> list[str]:
+def _http_kinds(ip: str) -> tuple[list[str], dict | None]:
     kinds = []
+    shelly_meta = None
     try:
         with httpx.Client(timeout=0.6, verify=True) as client:
             host = host_for_url(ip)
@@ -642,7 +644,7 @@ def _http_kinds(ip: str) -> list[str]:
             shelly = client.get(f"http://{host}/shelly")
             if shelly.status_code == 200 and "gen" in shelly.text:
                 kinds.append("shelly")
-                _remember_shelly(ip, shelly.text)
+                shelly_meta = _shelly_scan_meta(ip, shelly.text)
             pdu = client.get(f"http://{host}/cmd.cgi?$A5")
             if synaccess_http(dict(pdu.headers), pdu.text, pdu.status_code) or (
                 pdu.status_code == 200 and _status_is_synaccess(pdu.text)
@@ -668,8 +670,8 @@ def _http_kinds(ip: str) -> list[str]:
             if info.status_code == 200 and ("samsung" in info.text.lower() or "tizen" in info.text.lower()):
                 kinds.append("samsung")
     except httpx.HTTPError:
-        return kinds
-    return kinds
+        return kinds, shelly_meta
+    return kinds, shelly_meta
 
 
 def _snmp_cyberpower(ip: str) -> bool:

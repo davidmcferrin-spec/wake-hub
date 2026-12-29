@@ -28,6 +28,8 @@ _ROLE_NAMES = {
     "reachable": "Reachability",
     "on_battery": "On battery",
     "load": "Load",
+    "alert": "Alert",
+    "temperature": "Temperature",
     "run": "Run",
     "on": "On",
     "off": "Off",

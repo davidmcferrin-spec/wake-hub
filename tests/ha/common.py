@@ -16,6 +16,7 @@ LISTS = (
     "/api/v1/samsung",
     "/api/v1/tags",
     "/api/v1/salvos",
+    "/api/v1/alerts",
 )
 
 

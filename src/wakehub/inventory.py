@@ -802,6 +802,10 @@ def public_settings(hub: Hub) -> dict[str, Any]:
         "power_fine_minutes": int(hub.setting("power_fine_minutes", "5") or 5),
         "power_fine_days": int(hub.setting("power_fine_days", "90") or 90),
         "power_rollup_hours": int(hub.setting("power_rollup_hours", "3") or 3),
+        "temperature_unit": _temperature_unit(hub),
+        "alert_delay_seconds": int(hub.setting("alert_delay_seconds", "900") or 900),
+        "alert_stale_seconds": int(hub.setting("alert_stale_seconds", "1800") or 1800),
+        "alert_webhook_url": hub.setting("alert_webhook_url", "") or "",
         "session_days": int(hub.setting("session_days", "30") or 30),
         "scan_keep": int(hub.setting("scan_keep", "0") or 0),
         "scan_keep_days": int(hub.setting("scan_keep_days", "0") or 0),
@@ -809,6 +813,11 @@ def public_settings(hub: Hub) -> dict[str, Any]:
         "control_merges": _control_merges(hub),
         "duplicate_records": _duplicate_records(hub),
     }
+
+
+def _temperature_unit(hub: Hub) -> str:
+    unit = str(hub.setting("temperature_unit", "F") or "F").upper()
+    return "C" if unit == "C" else "F"
 
 
 def _control_merges(hub: Hub) -> list[dict[str, Any]]:
@@ -874,6 +883,26 @@ def update_settings(hub: Hub, payload: dict[str, Any]) -> dict[str, Any]:
         if hours not in {1, 2, 3, 4, 6, 8, 12, 24}:
             raise WakeHubError("power rollup must split a day into equal hours")
         hub._write_setting("power_rollup_hours", str(hours))
+    if payload.get("temperature_unit") is not None:
+        unit = str(payload["temperature_unit"]).strip().upper()
+        if unit not in {"C", "F"}:
+            raise WakeHubError("temperature unit must be C or F")
+        hub._write_setting("temperature_unit", unit)
+    if payload.get("alert_delay_seconds") is not None:
+        delay = int(payload["alert_delay_seconds"])
+        if delay < 0 or delay > 86400:
+            raise WakeHubError("alert delay must be between 0 and 86400 seconds")
+        hub._write_setting("alert_delay_seconds", str(delay))
+    if payload.get("alert_stale_seconds") is not None:
+        stale = int(payload["alert_stale_seconds"])
+        if stale < 60 or stale > 86400:
+            raise WakeHubError("stale alert time must be between 60 and 86400 seconds")
+        hub._write_setting("alert_stale_seconds", str(stale))
+    if payload.get("alert_webhook_url") is not None:
+        url = str(payload["alert_webhook_url"] or "").strip()
+        if url and not (url.startswith("http://") or url.startswith("https://")):
+            raise WakeHubError("alert webhook must be an http or https URL")
+        hub._write_setting("alert_webhook_url", url)
     if payload.get("session_days") is not None:
         days = int(payload["session_days"])
         if days < 1 or days > 365:

@@ -124,6 +124,8 @@ CAPABILITIES: tuple[Capability, ...] = (
         "/api/v1/homeassistant.yaml",
         "homeassistant_yaml",
     ),
+    Capability("list_alerts", "List active Pill temperature and stale alerts", "GET", "/api/v1/alerts", "list_alerts"),
+    Capability("list_alert_history", "List Pill alert history", "GET", "/api/v1/alerts/history", "list_alert_history"),
 )
 
 

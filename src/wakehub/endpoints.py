@@ -173,16 +173,38 @@ def public_plug(row) -> dict[str, Any]:
         "shelly_profile": row["shelly_profile"] or "",
         "shelly_gen": row["shelly_gen"],
         "shelly_label": row["shelly_label"] or "",
+        "sensor_names": _plug_json(row, "sensor_names"),
+        "sensor_alerts": _plug_json(row, "sensor_alerts"),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
 
 
+def _plug_json(row, key: str) -> dict:
+    try:
+        raw = row[key]
+    except (KeyError, IndexError):
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def present_plug(hub: Hub, row) -> dict[str, Any]:
-    from wakehub.metrics import card_power_log
+    from wakehub.metrics import card_power_log, live_plug_sensors
 
     item = public_plug(row)
     item["power_log"] = card_power_log(hub, row["id"])
+    item["sensors"] = live_plug_sensors(hub, row["id"])
+    from wakehub.alerts import list_alerts
+
+    item["alerts"] = [alert for alert in list_alerts(hub, active=True) if alert["plug_id"] == row["id"]]
     return item
 
 
@@ -810,9 +832,36 @@ def update_plug(hub: Hub, plug_id: int, payload: dict[str, Any]) -> dict[str, An
     bind_identity(hub, "plug", plug_id, host)
     remember_profile(hub, "plugs", plug_id, payload)
     _apply_tags(hub, "plugs", plug_id, payload)
+    if "sensor_names" in payload:
+        hub.write("UPDATE plugs SET sensor_names = ? WHERE id = ?", (json.dumps(_clean_sensor_names(payload.get("sensor_names"))), plug_id))
+    if "sensor_alerts" in payload:
+        from wakehub.alerts import clean_rules
+
+        hub.write("UPDATE plugs SET sensor_alerts = ? WHERE id = ?", (json.dumps(clean_rules(payload.get("sensor_alerts"))), plug_id))
     if kind == "shelly":
         remember_shelly(hub, plug_id)
     return present_plug(hub, _row(hub, "plug", plug_id))
+
+
+def _clean_sensor_names(raw) -> dict[str, str]:
+    if raw is None:
+        return {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise WakeHubError("sensor names must be an object") from exc
+    if not isinstance(raw, dict):
+        raise WakeHubError("sensor names must be an object")
+    cleaned = {}
+    for key, value in raw.items():
+        name = str(value or "").strip()
+        if not name:
+            continue
+        if len(name) > 80:
+            raise WakeHubError("a sensor name must be 80 characters or fewer")
+        cleaned[str(key)] = name
+    return cleaned
 
 
 def remove_plug(hub: Hub, plug_id: int) -> None:
@@ -821,6 +870,17 @@ def remove_plug(hub: Hub, plug_id: int) -> None:
 
     detach(hub, "plug", plug_id)
     hub.write("DELETE FROM plugs WHERE id = ?", (plug_id,))
+
+
+def remember_shelly_fields(hub: Hub, plug_id: int, info: dict | None) -> None:
+    if not isinstance(info, dict):
+        return
+    if not (info.get("model") or info.get("profile") or info.get("label") or info.get("generation") is not None):
+        return
+    hub.write(
+        "UPDATE plugs SET shelly_model = ?, shelly_profile = ?, shelly_gen = ?, shelly_label = ? WHERE id = ?",
+        (info.get("model") or "", info.get("profile") or "", info.get("generation"), info.get("label") or "", plug_id),
+    )
 
 
 def remember_shelly(hub: Hub, plug_id: int) -> dict | None:
@@ -833,10 +893,7 @@ def remember_shelly(hub: Hub, plug_id: int) -> dict | None:
         info = client.identify()
     except Exception:
         return None
-    hub.write(
-        "UPDATE plugs SET shelly_model = ?, shelly_profile = ?, shelly_gen = ?, shelly_label = ? WHERE id = ?",
-        (info.get("model") or "", info.get("profile") or "", info.get("generation"), info.get("label") or "", plug_id),
-    )
+    remember_shelly_fields(hub, plug_id, info)
     return info
 
 

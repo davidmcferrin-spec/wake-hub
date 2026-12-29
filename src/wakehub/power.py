@@ -30,8 +30,86 @@ from wakehub.hub import Hub
 from wakehub.inventory import _get_row, _require_enabled, record_action, wake_device
 
 PLUG_ACTIONS = {"on", "off", "toggle", "cycle", "set"}
+PLUG_COMPONENTS = ("light", "rgb", "rgbw", "cct", "switch")
+SANE_CT_RANGE = (1000, 20000)
 PDU_ACTIONS = {"on", "off", "reboot", "cycle"}
 DEVICE_ACTIONS = {"on", "off", "cycle", "reboot", "shutdown"}
+
+
+def _whole_int(name: str, value: Any, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise WakeHubError(f"{name} must be an integer from {low} to {high}")
+    if isinstance(value, float) and not value.is_integer():
+        raise WakeHubError(f"{name} must be an integer from {low} to {high}")
+    number = int(value)
+    if number < low or number > high:
+        raise WakeHubError(f"{name} must be an integer from {low} to {high}")
+    return number
+
+
+def validate_plug_power_fields(
+    *,
+    channel: Any = None,
+    component: Any = None,
+    brightness: Any = None,
+    rgb: Any = None,
+    white: Any = None,
+    ct: Any = None,
+    ct_range: list | tuple | None = None,
+) -> dict[str, Any]:
+    checked: dict[str, Any] = {}
+    if channel is not None:
+        if isinstance(channel, bool) or not isinstance(channel, (int, float)) or (isinstance(channel, float) and not channel.is_integer()) or int(channel) < 0:
+            raise WakeHubError("channel must be an integer 0 or greater")
+        checked["channel"] = int(channel)
+    if component is not None:
+        if not isinstance(component, str) or component not in PLUG_COMPONENTS:
+            raise WakeHubError("component must be light, rgb, rgbw, cct, or switch")
+        checked["component"] = component
+    if brightness is not None:
+        checked["brightness"] = _whole_int("brightness", brightness, 0, 100)
+    if rgb is not None:
+        if not isinstance(rgb, (list, tuple)) or len(rgb) != 3:
+            raise WakeHubError("rgb must be three integers from 0 to 255")
+        checked["rgb"] = [_whole_int("rgb", item, 0, 255) for item in rgb]
+    if white is not None:
+        checked["white"] = _whole_int("white", white, 0, 255)
+    if ct is not None:
+        low, high = SANE_CT_RANGE
+        if isinstance(ct_range, (list, tuple)) and len(ct_range) == 2 and ct_range[0] is not None and ct_range[1] is not None:
+            low, high = int(ct_range[0]), int(ct_range[1])
+        checked["ct"] = _whole_int("ct", ct, low, high)
+    return checked
+
+
+def _toggle_turns_off(status: dict[str, Any], channel: int | None, component: str | None) -> bool:
+    channels = status.get("channels")
+    if isinstance(channels, list) and channels:
+        matched = []
+        for item in channels:
+            if component and item.get("component") != component:
+                continue
+            if channel is not None and int(item.get("id")) != int(channel):
+                continue
+            matched.append(item)
+        if matched:
+            return any(item.get("on") for item in matched)
+    return bool(status.get("on"))
+
+
+def _device_ct_range(status: dict[str, Any], channel: int | None) -> list | None:
+    ranges = []
+    for item in status.get("channels") or []:
+        if item.get("component") != "cct":
+            continue
+        if channel is not None and int(item.get("id")) != int(channel):
+            continue
+        span = item.get("ct_range")
+        if isinstance(span, (list, tuple)) and len(span) == 2 and span[0] is not None and span[1] is not None:
+            ranges.append((int(span[0]), int(span[1])))
+    if not ranges:
+        return None
+    return [min(item[0] for item in ranges), max(item[1] for item in ranges)]
 
 
 def dispatch_device(
@@ -581,6 +659,13 @@ def plug_power(
 ) -> dict[str, Any]:
     if action not in PLUG_ACTIONS:
         raise WakeHubError("plug action must be on, off, toggle, cycle, or set")
+    checked = validate_plug_power_fields(channel=channel, component=component, brightness=brightness, rgb=rgb, white=white, ct=ct)
+    channel = checked.get("channel", channel)
+    component = checked.get("component", component)
+    brightness = checked.get("brightness", brightness)
+    rgb = checked.get("rgb", rgb)
+    white = checked.get("white", white)
+    ct = checked.get("ct", ct)
     if action in {"off", "cycle"}:
         require_confirm("off" if action == "off" else "cycle", confirm)
     row, client = plug_client(hub, plug_id)
@@ -590,9 +675,13 @@ def plug_power(
         profile = ""
     lighting = row["kind"] == "shelly" and hasattr(client, "apply") and (channel is not None or component or brightness is not None or rgb is not None or white is not None or ct is not None or action == "set")
     try:
-        if action == "toggle":
+        current = None
+        if action == "toggle" or ct is not None:
             current = client.status()
-            if current.get("on"):
+        if ct is not None:
+            validate_plug_power_fields(ct=ct, ct_range=_device_ct_range(current or {}, channel))
+        if action == "toggle":
+            if _toggle_turns_off(current or {}, channel, component):
                 require_confirm("off", confirm)
         if lighting or (row["kind"] == "shelly" and (profile or "") not in {"", "switch"}):
             if action == "cycle":
@@ -650,10 +739,10 @@ def plug_status(hub: Hub, plug_id: int) -> dict[str, Any]:
     stored = hub.query_one("SELECT live_watts_at FROM plugs WHERE id = ?", (plug_id,))
     status["power_w_at"] = stored["live_watts_at"] if stored and status["power_w"] is not None else None
     if row["kind"] == "shelly":
-        from wakehub.endpoints import remember_shelly
+        from wakehub.endpoints import remember_shelly_fields
         from wakehub.metrics import _plug_firmware, remember_firmware
 
-        remember_shelly(hub, plug_id)
+        remember_shelly_fields(hub, plug_id, status)
         try:
             remember_firmware(hub, plug_id, client.firmware())
         except Exception:
@@ -665,6 +754,19 @@ def plug_status(hub: Hub, plug_id: int) -> dict[str, Any]:
             status.setdefault("profile", stored["shelly_profile"] or "")
             status.setdefault("generation", stored["shelly_gen"])
             status.setdefault("label", stored["shelly_label"] or "")
+        from wakehub.metrics import enrich_plug_sensors, remember_live_sensors
+
+        remember_live_sensors(hub, plug_id, status.get("sensors") or [])
+        enrich_plug_sensors(hub, plug_id, status)
+        from wakehub.alerts import evaluate_plug, list_alerts
+
+        stored_plug = hub.query_one("SELECT id, name, sensor_names, sensor_alerts, live_sensors, alert_pending FROM plugs WHERE id = ?", (plug_id,))
+        if stored_plug:
+            evaluate_plug(hub, stored_plug)
+        status["alerts"] = [alert for alert in list_alerts(hub, active=True) if alert["plug_id"] == plug_id]
+        from wakehub.endpoints import _plug_json
+
+        status["sensor_alerts"] = _plug_json(stored_plug, "sensor_alerts") if stored_plug else {}
     return status
 
 

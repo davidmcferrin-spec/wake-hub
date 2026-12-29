@@ -6,7 +6,7 @@ import json
 
 import httpx
 
-from wakehub.errors import UpstreamError
+from wakehub.errors import UpstreamError, WakeHubError
 from wakehub.inventory import host_for_url
 
 
@@ -251,8 +251,7 @@ class ShellyClient:
     def toggle(self) -> dict:
         identity = self._lighting_or_pill()
         if identity:
-            current = self.status()
-            return self.apply("off" if current.get("on") else "on")
+            return self.apply("toggle")
         self._rpc("Switch.Toggle", {"id": self.switch_id})
         return self.status()
 
@@ -268,12 +267,18 @@ class ShellyClient:
         ct: float | None = None,
     ) -> dict:
         identity = self.identify()
-        targets = _targets(identity, channel, component)
+        if component and component not in LIGHTING and component != "switch":
+            raise WakeHubError("component must be light, rgb, rgbw, cct, or switch")
+        targets = _targets(identity, channel, component, brightness=brightness, rgb=rgb, white=white, ct=ct, action=action)
         if not targets:
+            if brightness is not None or rgb is not None or white is not None or ct is not None:
+                raise WakeHubError("No channel accepts those settings")
             raise UpstreamError("This Shelly has no controllable output")
-        if action == "toggle":
-            action = "off" if self.status().get("on") else "on"
         for kind, ident in targets:
+            if action == "toggle":
+                method = {"light": "Light.Toggle", "rgb": "RGB.Toggle", "rgbw": "RGBW.Toggle", "cct": "CCT.Toggle", "switch": "Switch.Toggle"}[kind]
+                self._rpc(method, {"id": ident})
+                continue
             params: dict = {"id": ident}
             if action in {"on", "off"}:
                 params["on"] = action == "on"
@@ -382,7 +387,36 @@ def _identity_fields(identity: dict) -> dict:
     }
 
 
-def _targets(identity: dict, channel: int | None, component: str | None) -> list[tuple[str, int]]:
+def _channel_accepts(kind: str, *, brightness, rgb, white, ct, action: str | None) -> bool:
+    wants_level = brightness is not None or rgb is not None or white is not None or ct is not None
+    if not wants_level:
+        return True
+    if kind == "switch":
+        return False
+    if rgb is not None and kind not in {"rgb", "rgbw"}:
+        return False
+    if white is not None and kind != "rgbw":
+        return False
+    if ct is not None and kind != "cct":
+        return False
+    if brightness is not None and kind not in LIGHTING:
+        return False
+    if action == "set" and not wants_level:
+        return kind in LIGHTING or kind == "switch"
+    return True
+
+
+def _targets(
+    identity: dict,
+    channel: int | None,
+    component: str | None,
+    *,
+    brightness=None,
+    rgb=None,
+    white=None,
+    ct=None,
+    action: str | None = None,
+) -> list[tuple[str, int]]:
     rows = []
     for item in identity.get("components") or []:
         kind = item["component"]
@@ -393,6 +427,8 @@ def _targets(identity: dict, channel: int | None, component: str | None) -> list
         if component and kind != component:
             continue
         if channel is not None and int(item["id"]) != int(channel):
+            continue
+        if not _channel_accepts(kind, brightness=brightness, rgb=rgb, white=white, ct=ct, action=action):
             continue
         rows.append((kind, int(item["id"])))
     return rows

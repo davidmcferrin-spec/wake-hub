@@ -262,3 +262,137 @@ def test_devices_card_paints_channel_controls(live_server, hub):
         assert "3.2 W" in card.locator("[data-channel-watts]").inner_text()
         assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
         browser.close()
+
+
+def test_plug_power_rejects_bad_fields(client, hub):
+    plug = add_plug(hub, {"name": "Lamp", "kind": "shelly", "host": "10.9.9.26"})
+    cases = [
+        ({"action": "set", "brightness": True}, "brightness"),
+        ({"action": "set", "brightness": 140}, "brightness"),
+        ({"action": "set", "rgb": [1, 2]}, "rgb"),
+        ({"action": "set", "rgb": [1, True, 3]}, "rgb"),
+        ({"action": "set", "white": 300}, "white"),
+        ({"action": "set", "ct": 12}, "ct"),
+        ({"action": "on", "channel": -1}, "channel"),
+        ({"action": "on", "component": "relay"}, "component"),
+    ]
+    for body, word in cases:
+        response = client.post(f"/api/v1/plugs/{plug['id']}/power", json=body)
+        assert response.status_code == 400, body
+        assert word in response.json()["error"]["message"]
+
+
+def test_channel_toggle_and_filtered_set():
+    seen = []
+    lights = {0: True, 1: False}
+
+    def poster(method, path, raw):
+        params = json.loads(raw.decode()) if raw else {}
+        if path == "/rpc/Shelly.GetDeviceInfo":
+            return 200, json.dumps(_info("SNDC-0D4P10WW", "PlusRGBWPM", 2, "light"))
+        if path == "/rpc/Shelly.GetConfig":
+            return 200, json.dumps({"light:0": {}, "light:1": {}})
+        if path == "/rpc/Light.GetStatus":
+            return 200, json.dumps({"id": params["id"], "output": lights[params["id"]], "brightness": 40, "apower": 1.0})
+        if path == "/rpc/Light.Toggle":
+            seen.append(("toggle", params["id"]))
+            lights[params["id"]] = not lights[params["id"]]
+            return 200, "null"
+        return 404, "{}"
+
+    client = ShellyClient("10.9.9.27", poster=poster)
+    status = client.status()
+    assert status["on"] is True
+    assert status["channels"][1]["on"] is False
+    client.apply("toggle", channel=1, component="light")
+    assert seen == [("toggle", 1)]
+    assert lights[1] is True
+
+    seen.clear()
+
+    def rgb_poster(method, path, raw):
+        params = json.loads(raw.decode()) if raw else {}
+        if path == "/rpc/Shelly.GetDeviceInfo":
+            return 200, json.dumps(_info("SPDC-0D5PE16EU", "ProRGBWWPM", 2, "rgbcct"))
+        if path == "/rpc/Shelly.GetConfig":
+            return 200, json.dumps({"rgb:0": {}, "cct:0": {}})
+        if path == "/rpc/RGB.GetStatus":
+            return 200, json.dumps({"id": 0, "output": True, "brightness": 20, "rgb": [1, 2, 3], "apower": 1.1})
+        if path == "/rpc/CCT.GetStatus":
+            return 200, json.dumps({"id": 0, "output": True, "brightness": 30, "ct": 4000, "apower": 0.8})
+        if path == "/rpc/CCT.GetConfig":
+            return 200, json.dumps({"id": 0, "ct_range": [2700, 6500]})
+        if path.endswith(".Set"):
+            seen.append((path, params))
+            return 200, "null"
+        return 404, "{}"
+
+    rgb = ShellyClient("10.9.9.28", poster=rgb_poster)
+    rgb.apply("set", ct=4200)
+    assert seen == [("/rpc/CCT.Set", {"id": 0, "ct": 4200})]
+    seen.clear()
+    rgb.apply("set", rgb=[9, 8, 7])
+    assert seen == [("/rpc/RGB.Set", {"id": 0, "rgb": [9, 8, 7]})]
+
+
+def test_channel_toggle_confirm_uses_that_channel(hub, monkeypatch):
+    from wakehub.errors import ConfirmationRequired
+    from wakehub.power import plug_power
+
+    plug = add_plug(hub, {"name": "Strip", "kind": "shelly", "host": "10.9.9.29"})
+
+    class Fake:
+        def status(self):
+            return {
+                "on": True,
+                "channels": [
+                    {"component": "light", "id": 0, "on": True},
+                    {"component": "light", "id": 1, "on": False},
+                ],
+            }
+
+        def apply(self, action, **kwargs):
+            self.seen = (action, kwargs)
+            return {"on": True, "action": action}
+
+        def firmware(self):
+            return {"firmware": "1.0", "firmware_id": "x"}
+
+    fake = Fake()
+    monkeypatch.setattr("wakehub.power.plug_client", lambda _hub, _plug_id: (hub.query_one("SELECT * FROM plugs WHERE id = ?", (plug["id"],)), fake))
+    plug_power(hub, plug["id"], "toggle", confirm=False, source="test", channel=1, component="light")
+    assert fake.seen[0] == "toggle"
+    try:
+        plug_power(hub, plug["id"], "toggle", confirm=False, source="test", channel=0, component="light")
+    except ConfirmationRequired:
+        pass
+    else:
+        raise AssertionError("turning off light 0 skipped confirm")
+
+
+def test_plug_status_does_not_identify_again(hub, monkeypatch):
+    from wakehub.power import plug_status
+
+    plug = add_plug(hub, {"name": "Lamp", "kind": "shelly", "host": "10.9.9.30"})
+    calls = {"identify": 0}
+
+    class Fake:
+        def status(self):
+            return {"on": False, "power_w": 0, "model": "SNDC-0D4P10WW", "profile": "rgbw", "generation": 2, "label": "Shelly Plus RGBW PM", "channels": [], "sensors": []}
+
+        def identify(self):
+            calls["identify"] += 1
+            return {}
+
+        def firmware(self):
+            return {"firmware": "1.4.0", "firmware_id": "build-1"}
+
+    fake = Fake()
+    monkeypatch.setattr("wakehub.power.plug_client", lambda *_args, **_kwargs: (hub.query_one("SELECT * FROM plugs WHERE id = ?", (plug["id"],)), fake))
+    monkeypatch.setattr("wakehub.endpoints.plug_client", lambda *_args, **_kwargs: (hub.query_one("SELECT * FROM plugs WHERE id = ?", (plug["id"],)), fake))
+    status = plug_status(hub, plug["id"])
+    assert calls["identify"] == 0
+    assert status["label"] == "Shelly Plus RGBW PM"
+    stored = hub.query_one("SELECT shelly_label, shelly_profile FROM plugs WHERE id = ?", (plug["id"],))
+    assert stored["shelly_label"] == "Shelly Plus RGBW PM"
+    assert stored["shelly_profile"] == "rgbw"

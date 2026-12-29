@@ -416,8 +416,8 @@ def test_history_table_escapes_readings():
     from pathlib import Path
 
     source = Path("src/wakehub/web/static/power.js").read_text()
-    assert "escapeHtml(point.mean_w)" in source
-    assert "escapeHtml(point.high_w)" in source
+    assert "escapeHtml(point.mean)" in source
+    assert "escapeHtml(point.max)" in source
 
 
 def test_devices_card_shows_live_watts_and_history(live_server, hub):

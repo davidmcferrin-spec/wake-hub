@@ -196,6 +196,50 @@ CREATE TABLE IF NOT EXISTS power_rollups (
     UNIQUE (source_kind, source_id, window_start, window_hours)
 );
 
+CREATE TABLE IF NOT EXISTS sensor_buckets (
+    id INTEGER PRIMARY KEY,
+    source_kind TEXT NOT NULL,
+    source_id INTEGER NOT NULL,
+    device_id INTEGER,
+    metric TEXT NOT NULL,
+    bucket_start TEXT NOT NULL,
+    min_v REAL NOT NULL,
+    mean_v REAL NOT NULL,
+    max_v REAL NOT NULL,
+    samples INTEGER NOT NULL,
+    UNIQUE (source_kind, source_id, metric, bucket_start)
+);
+
+CREATE INDEX IF NOT EXISTS sensor_buckets_start ON sensor_buckets (bucket_start);
+
+CREATE TABLE IF NOT EXISTS sensor_rollups (
+    id INTEGER PRIMARY KEY,
+    source_kind TEXT NOT NULL,
+    source_id INTEGER NOT NULL,
+    device_id INTEGER,
+    metric TEXT NOT NULL,
+    window_start TEXT NOT NULL,
+    window_hours INTEGER NOT NULL DEFAULT 3,
+    min_v REAL NOT NULL,
+    mean_v REAL NOT NULL,
+    max_v REAL NOT NULL,
+    samples INTEGER NOT NULL,
+    UNIQUE (source_kind, source_id, metric, window_start, window_hours)
+);
+
+CREATE TABLE IF NOT EXISTS sensor_alerts (
+    id INTEGER PRIMARY KEY,
+    plug_id INTEGER NOT NULL,
+    sensor_key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    cleared_at TEXT,
+    reading_c REAL,
+    message TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS sensor_alerts_open ON sensor_alerts (cleared_at, plug_id);
+
 CREATE TABLE IF NOT EXISTS ui_sessions (
     id INTEGER PRIMARY KEY,
     token_hash TEXT NOT NULL,
@@ -331,6 +375,10 @@ def connect(path: Path) -> sqlite3.Connection:
     _ensure_column(conn, "plugs", "shelly_profile", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "plugs", "shelly_gen", "INTEGER")
     _ensure_column(conn, "plugs", "shelly_label", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "plugs", "sensor_names", "TEXT NOT NULL DEFAULT '{}'")
+    _ensure_column(conn, "plugs", "live_sensors", "TEXT NOT NULL DEFAULT '{}'")
+    _ensure_column(conn, "plugs", "sensor_alerts", "TEXT NOT NULL DEFAULT '{}'")
+    _ensure_column(conn, "plugs", "alert_pending", "TEXT NOT NULL DEFAULT '{}'")
     _ensure_column(conn, "jetkvm_endpoints", "extension", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "jetkvm_endpoints", "poll_metrics", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "jetkvm_endpoints", "username", "TEXT NOT NULL DEFAULT ''")

@@ -64,12 +64,13 @@
     </div>
   </div>
   <p id="banner" class="banner hidden" role="status"></p>
+  <p id="alert-banner" class="banner error hidden" role="alert"></p>
   <dialog id="power-history" class="power-history">
     <form id="power-history-form" method="dialog" class="history-head">
       <h2 id="power-history-title">Power history</h2>
       <button type="submit" class="ghost" value="close">Close</button>
     </form>
-    <p class="sub">Times are UTC. Five-minute mean and high, then 3-hour mean and high.</p>
+    <p class="sub">Times are UTC. Power uses a five-minute mean and high, then a 3-hour mean and high. Sensors use a five-minute min, mean and max, then the same 3-hour window. Temperatures are stored in Celsius and shown in the Settings unit.</p>
     <div class="history-range">
       <label>Range
         <select id="power-range" aria-label="History range">
@@ -87,7 +88,7 @@
     <p id="power-history-count" class="meta"></p>
     <div class="log">
       <table>
-        <thead><tr><th>Time (UTC)</th><th>Mean W</th><th>High W</th><th>Window</th></tr></thead>
+        <thead><tr><th>Time (UTC)</th><th>Series</th><th>Min</th><th>Mean</th><th>Max</th><th>Window</th></tr></thead>
         <tbody id="power-history-rows"></tbody>
       </table>
     </div>
