@@ -11,6 +11,12 @@ from wakehub.hub import Hub
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    from wakehub.disk import SafeLogHandler
+
+    root = logging.getLogger()
+    for handler in list(root.handlers):
+        root.removeHandler(handler)
+        root.addHandler(SafeLogHandler(handler))
     settings = Settings.from_env()
     hub = Hub.open(settings)
     app = create_app(hub)

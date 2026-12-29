@@ -571,7 +571,7 @@ def record_action(
 ) -> None:
     if source not in {"ui", "api", "mcp"}:
         source = "api"
-    hub.write(
+    hub.write_log(
         """
         INSERT INTO actions (
             created_at, source, device_id, target_kind, target_id, target_name, action, ok, detail
@@ -812,6 +812,8 @@ def public_settings(hub: Hub) -> dict[str, Any]:
         "default_wake_timeout": float(hub.setting("default_wake_timeout", "30") or 30),
         "control_merges": _control_merges(hub),
         "duplicate_records": _duplicate_records(hub),
+        "logging_paused": bool(hub.logging_paused),
+        "free_bytes": hub.free_space(),
     }
 
 

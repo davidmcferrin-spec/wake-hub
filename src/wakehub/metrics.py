@@ -18,18 +18,28 @@ log = logging.getLogger("wakehub.metrics")
 def record(hub: Hub, source_kind: str, source_id: int, device_id: int | None, samples: list[tuple[str, float, str]]) -> None:
     now = utcnow()
     kept = [(metric, value, unit) for metric, value, unit in samples if value is not None]
-    hub.write_many(
-        [
-            (
-                """
-                INSERT INTO metric_samples (recorded_at, source_kind, source_id, device_id, metric, value, unit)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (now, source_kind, source_id, device_id, metric, float(value), unit),
-            )
-            for metric, value, unit in kept
-        ]
-    )
+    if not hub.space_ok():
+        return
+    try:
+        hub.write_many(
+            [
+                (
+                    """
+                    INSERT INTO metric_samples (recorded_at, source_kind, source_id, device_id, metric, value, unit)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (now, source_kind, source_id, device_id, metric, float(value), unit),
+                )
+                for metric, value, unit in kept
+            ]
+        )
+    except Exception as exc:
+        from wakehub.disk import is_full_error
+
+        if is_full_error(exc):
+            hub.pause_logging()
+            return
+        raise
     for metric, value, _unit in kept:
         if metric == "power_w":
             note_power(hub, source_kind, source_id, device_id, float(value), when=now)
@@ -227,6 +237,8 @@ def _round(value: float | None) -> float | None:
 def collect_once(hub: Hub) -> int:
     if hub.stopping():
         return 0
+    if not hub.space_ok():
+        return 0
     written = 0
     written += _collect_pdus(hub)
     if hub.stopping():
@@ -240,12 +252,21 @@ def collect_once(hub: Hub) -> int:
     written += _collect_jetkvm(hub)
     if hub.stopping():
         return written
-    roll_power(hub)
-    roll_sensors(hub)
-    from wakehub.alerts import evaluate_hub
+    try:
+        roll_power(hub)
+        roll_sensors(hub)
+        from wakehub.alerts import evaluate_hub
 
-    evaluate_hub(hub)
-    _purge(hub)
+        evaluate_hub(hub)
+        _purge(hub)
+    except Exception as exc:
+        from wakehub.disk import is_full_error
+        from wakehub.errors import WakeHubError
+
+        if is_full_error(exc) or (isinstance(exc, WakeHubError) and "disk is full" in str(exc)):
+            hub.pause_logging()
+            return written
+        raise
     return written
 
 
@@ -386,7 +407,7 @@ def _purge(hub: Hub) -> None:
     days = public_settings(hub)["metrics_retention_days"]
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
     # 3-hour rollups are kept on purpose. This statement only names metric_samples.
-    hub.write("DELETE FROM metric_samples WHERE recorded_at < ?", (cutoff,))
+    hub.write_log("DELETE FROM metric_samples WHERE recorded_at < ?", (cutoff,))
 
 
 def _fine_minutes(hub: Hub) -> int:
@@ -432,7 +453,7 @@ def note_power(
 ) -> None:
     stamp = when or utcnow()
     start = align_minutes(stamp, minutes if minutes is not None else _fine_minutes(hub))
-    hub.write(
+    hub.write_log(
         """
         INSERT INTO power_buckets (source_kind, source_id, device_id, bucket_start, power_w, high_w, samples)
         VALUES (?, ?, ?, ?, ?, ?, 1)
@@ -732,7 +753,7 @@ def _plug_firmware(hub: Hub, plug_id: int) -> dict[str, Any]:
 
 
 def remember_live_watts(hub: Hub, plug_id: int, watts: float) -> None:
-    hub.write(
+    hub.write_log(
         "UPDATE plugs SET live_watts = ?, live_watts_at = ? WHERE id = ?",
         (float(watts), utcnow(), plug_id),
     )
@@ -744,7 +765,7 @@ def remember_firmware(hub: Hub, plug_id: int, reported: dict[str, str] | None) -
         row = hub.query_one("SELECT firmware_status, firmware_at FROM plugs WHERE id = ?", (plug_id,))
         if row is None or row["firmware_at"]:
             return
-        hub.write(
+        hub.write_log(
             "UPDATE plugs SET firmware_status = 'error', firmware_at = ? WHERE id = ?",
             (now, plug_id),
         )
@@ -752,7 +773,7 @@ def remember_firmware(hub: Hub, plug_id: int, reported: dict[str, str] | None) -
     version = reported.get("firmware") or ""
     build = reported.get("firmware_id") or ""
     status = "reported" if version or build else "missing"
-    hub.write(
+    hub.write_log(
         "UPDATE plugs SET firmware = ?, firmware_id = ?, firmware_status = ?, firmware_at = ? WHERE id = ?",
         (version, build, status, now, plug_id),
     )

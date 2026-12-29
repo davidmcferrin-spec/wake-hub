@@ -49,9 +49,11 @@ def set_cookie(response: Response, secret: str, days: int) -> None:
 def issue(hub: Hub, response: Response) -> None:
     secret = secrets.token_urlsafe(32)
     days = session_days(hub)
-    hub.write(
+    expires = _expires(days)
+    hub.memory_sessions[_hash(secret)] = expires
+    hub.write_log(
         "INSERT INTO ui_sessions (token_hash, expires_at, created_at) VALUES (?, ?, ?)",
-        (_hash(secret), _expires(days), _stamp()),
+        (_hash(secret), expires, _stamp()),
     )
     set_cookie(response, secret, days)
 
@@ -59,12 +61,20 @@ def issue(hub: Hub, response: Response) -> None:
 def valid(hub: Hub, secret: str) -> bool:
     if not secret:
         return False
-    row = hub.query_one("SELECT id, expires_at FROM ui_sessions WHERE token_hash = ?", (_hash(secret),))
+    hashed = _hash(secret)
+    memory = hub.memory_sessions.get(hashed)
+    if memory:
+        if memory <= _stamp():
+            hub.memory_sessions.pop(hashed, None)
+            return False
+        return True
+    row = hub.query_one("SELECT id, expires_at FROM ui_sessions WHERE token_hash = ?", (hashed,))
     if row is None:
         return False
     if row["expires_at"] <= _stamp():
-        hub.write("DELETE FROM ui_sessions WHERE id = ?", (row["id"],))
+        hub.write_log("DELETE FROM ui_sessions WHERE id = ?", (row["id"],))
         return False
+    hub.memory_sessions[hashed] = row["expires_at"]
     return True
 
 
@@ -72,20 +82,24 @@ def slide(hub: Hub, response: Response, secret: str) -> None:
     if not secret:
         return
     days = session_days(hub)
-    hub.write(
+    expires = _expires(days)
+    hub.memory_sessions[_hash(secret)] = expires
+    hub.write_log(
         "UPDATE ui_sessions SET expires_at = ? WHERE token_hash = ?",
-        (_expires(days), _hash(secret)),
+        (expires, _hash(secret)),
     )
     set_cookie(response, secret, days)
 
 
 def drop(hub: Hub, secret: str) -> None:
     if secret:
-        hub.write("DELETE FROM ui_sessions WHERE token_hash = ?", (_hash(secret),))
+        hub.memory_sessions.pop(_hash(secret), None)
+        hub.write_log("DELETE FROM ui_sessions WHERE token_hash = ?", (_hash(secret),))
 
 
 def drop_all(hub: Hub) -> None:
-    hub.write("DELETE FROM ui_sessions")
+    hub.memory_sessions.clear()
+    hub.write_log("DELETE FROM ui_sessions")
 
 
 def clear_cookie(response: Response) -> None:
