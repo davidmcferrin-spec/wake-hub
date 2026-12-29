@@ -885,7 +885,7 @@ def note_sensor(
 ) -> None:
     stamp = when or utcnow()
     start = align_minutes(stamp, minutes if minutes is not None else _fine_minutes(hub))
-    hub.write(
+    hub.write_log(
         """
         INSERT INTO sensor_buckets (source_kind, source_id, device_id, metric, bucket_start, min_v, mean_v, max_v, samples)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
@@ -944,12 +944,12 @@ def roll_sensors(hub: Hub, *, now: datetime | None = None) -> int:
             if existing:
                 count = existing["samples"] + slot["count"]
                 mean = (existing["mean_v"] * existing["samples"] + slot["total"]) / count
-                hub.write(
+                hub.write_log(
                     "UPDATE sensor_rollups SET min_v = ?, mean_v = ?, max_v = ?, samples = ?, device_id = ? WHERE id = ?",
                     (min(existing["min_v"], slot["low"]), mean, max(existing["max_v"], slot["high"]), count, slot["device_id"], existing["id"]),
                 )
             else:
-                hub.write(
+                hub.write_log(
                     """
                     INSERT INTO sensor_rollups (source_kind, source_id, device_id, metric, window_start, window_hours, min_v, mean_v, max_v, samples)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -957,11 +957,13 @@ def roll_sensors(hub: Hub, *, now: datetime | None = None) -> int:
                     (kind, source_id, slot["device_id"], metric, start, hours, slot["low"], slot["total"] / slot["count"], slot["high"], slot["count"]),
                 )
         marks = ",".join("?" for _ in ids)
-        hub.write(f"DELETE FROM sensor_buckets WHERE id IN ({marks})", tuple(ids))
+        hub.write_log(f"DELETE FROM sensor_buckets WHERE id IN ({marks})", tuple(ids))
     return len(ids)
 
 
 def record_plug_sensors(hub: Hub, plug: dict, status: dict) -> int:
+    if not hub.space_ok():
+        return 0
     written = 0
     now = utcnow()
     live = _json_object(plug.get("live_sensors"))
@@ -989,19 +991,27 @@ def record_plug_sensors(hub: Hub, plug: dict, status: dict) -> int:
         live[key] = {metric: float(value), "at": now, "component": component, "id": int(ident)}
         written += 1
     if samples:
-        hub.write_many(
-            [
-                (
-                    """
-                    INSERT INTO metric_samples (recorded_at, source_kind, source_id, device_id, metric, value, unit)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (now, kind, plug["id"], device_id, metric, value, unit),
-                )
-                for kind, metric, value, unit in samples
-            ]
-        )
-    hub.write("UPDATE plugs SET live_sensors = ? WHERE id = ?", (json.dumps(live), plug["id"]))
+        try:
+            hub.write_many(
+                [
+                    (
+                        """
+                        INSERT INTO metric_samples (recorded_at, source_kind, source_id, device_id, metric, value, unit)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (now, kind, plug["id"], device_id, metric, value, unit),
+                    )
+                    for kind, metric, value, unit in samples
+                ]
+            )
+        except Exception as exc:
+            from wakehub.disk import is_full_error
+
+            if is_full_error(exc) or (isinstance(exc, WakeHubError) and "disk is full" in str(exc)):
+                hub.pause_logging()
+                return 0
+            raise
+    hub.write_log("UPDATE plugs SET live_sensors = ? WHERE id = ?", (json.dumps(live), plug["id"]))
     return written
 
 
@@ -1024,7 +1034,7 @@ def remember_live_sensors(hub: Hub, plug_id: int, sensors: list[dict]) -> None:
             "component": component,
             "id": int(ident),
         }
-    hub.write("UPDATE plugs SET live_sensors = ? WHERE id = ?", (json.dumps(live), plug_id))
+    hub.write_log("UPDATE plugs SET live_sensors = ? WHERE id = ?", (json.dumps(live), plug_id))
 
 
 def live_plug_sensors(hub: Hub, plug_id: int) -> list[dict[str, Any]]:

@@ -117,6 +117,24 @@ def test_login_control_rest_and_mcp_survive_a_full_disk(client, hub, monkeypatch
     assert hub.query("SELECT id FROM metric_samples") == before
 
 
+def test_sensor_sample_pauses_on_a_full_disk(hub, monkeypatch):
+    from wakehub.metrics import note_sensor, record_plug_sensors, sensor_source_kind
+
+    plug = add_plug(hub, {"name": "Freezer", "kind": "shelly", "host": "10.9.9.63"})
+    monkeypatch.setattr(hub, "free_space", lambda: 0)
+    hub.pause_logging()
+    note_sensor(hub, sensor_source_kind("temperature", 100), plug["id"], None, "temperature_c", -18.0)
+    written = record_plug_sensors(
+        hub,
+        plug,
+        {"sensors": [{"component": "temperature", "id": 100, "temperature_c": -18.0}]},
+    )
+    assert written == 0
+    assert hub.query("SELECT id FROM sensor_buckets WHERE source_id = ?", (plug["id"],)) == []
+    assert hub.query("SELECT id FROM metric_samples WHERE source_id = ?", (plug["id"],)) == []
+    assert hub.logging_paused is True
+
+
 def test_enospc_on_session_and_log_writes_does_not_block_login(client, hub, monkeypatch):
     ui_setup(hub, hub.token, "correct horse", client="setup")
     monkeypatch.setattr(hub, "write", _enospc)
