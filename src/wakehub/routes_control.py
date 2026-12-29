@@ -3,7 +3,7 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from wakehub.api import require_bearer, request_source
 from wakehub.endpoints import (
@@ -196,12 +196,36 @@ class PlugPatch(BaseModel):
     device_id: int | None = None
     credential_profile_id: int | None = None
     tags: list[str] | None = None
+    sensor_names: dict[str, str] | None = None
+    sensor_alerts: dict[str, Any] | None = None
 
 
 class PlugPowerIn(BaseModel):
     action: str
     confirm: bool = False
     cycle_seconds: float = 5
+    channel: Any = None
+    component: Any = None
+    brightness: Any = None
+    rgb: Any = None
+    white: Any = None
+    ct: Any = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_fields(cls, data):
+        if isinstance(data, dict):
+            from wakehub.power import validate_plug_power_fields
+
+            validate_plug_power_fields(
+                channel=data.get("channel"),
+                component=data.get("component"),
+                brightness=data.get("brightness"),
+                rgb=data.get("rgb"),
+                white=data.get("white"),
+                ct=data.get("ct"),
+            )
+        return data
 
 
 class UpsIn(BaseModel):
@@ -570,6 +594,12 @@ def control_router() -> APIRouter:
             confirm=body.confirm,
             source=request_source(request),
             cycle_seconds=body.cycle_seconds,
+            channel=body.channel,
+            component=body.component,
+            brightness=body.brightness,
+            rgb=body.rgb,
+            white=body.white,
+            ct=body.ct,
         )
 
     @router.get("/ups", tags=["ups"])
@@ -795,5 +825,17 @@ def control_router() -> APIRouter:
     @router.get("/devices/{device_id}/metrics", tags=["metrics"])
     def one_device_metrics(device_id: int, limit: int = Query(default=400, ge=1, le=2000)) -> list[dict[str, Any]]:
         return device_metrics(get_hub(), device_id, limit=limit)
+
+    @router.get("/alerts", tags=["alerts"])
+    def active_alerts() -> list[dict[str, Any]]:
+        from wakehub.alerts import list_alerts
+
+        return list_alerts(get_hub(), active=True)
+
+    @router.get("/alerts/history", tags=["alerts"])
+    def alert_history(limit: int = Query(default=200, ge=1, le=2000)) -> list[dict[str, Any]]:
+        from wakehub.alerts import list_alerts
+
+        return list_alerts(get_hub(), active=False, limit=limit)
 
     return router

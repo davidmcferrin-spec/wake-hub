@@ -21,6 +21,12 @@ def _sensors(coordinator) -> list[BinarySensorEntity]:
         entities.append(ReachSensor(coordinator, "jetkvm", jet["id"], jet["name"], "jetkvm_state", "reachable"))
     for ups in data["ups"]:
         entities.append(BatterySensor(coordinator, ups))
+    for plug in data["plugs"]:
+        state = data["plug_state"].get(plug["id"]) or {}
+        for sensor in state.get("sensors") or plug.get("sensors") or []:
+            if sensor.get("component") != "temperature":
+                continue
+            entities.append(AlertSensor(coordinator, plug, sensor))
     return entities
 
 
@@ -63,3 +69,19 @@ class BatterySensor(WakeHubEntity, BinarySensorEntity):
         if not state or "on_battery" not in state:
             return None
         return bool(state["on_battery"])
+
+
+class AlertSensor(WakeHubEntity, BinarySensorEntity):
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, coordinator, plug: dict, sensor: dict) -> None:
+        key = f"{sensor.get('component')}:{sensor.get('id')}"
+        super().__init__(coordinator, "plug", f"{plug['id']}-{key}", "alert", device_name=plug["name"])
+        self._plug_id = int(plug["id"])
+        self._sensor_key = key
+        self._attr_name = f"{sensor.get('name') or key} alert"
+
+    @property
+    def is_on(self) -> bool | None:
+        alerts = self.coordinator.data.get("alerts") or []
+        return any(alert.get("plug_id") == self._plug_id and alert.get("sensor_key") == self._sensor_key for alert in alerts)

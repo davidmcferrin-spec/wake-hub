@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from datetime import datetime, timedelta, timezone
@@ -167,6 +168,8 @@ def _pack(hub: Hub, kind: str, source_id: int, source_kind_label: str, name: str
     }
     if kind == "plug":
         packed.update(_plug_firmware(hub, source_id))
+        packed["sensors"] = live_plug_sensors(hub, source_id)
+        packed["temperature_unit"] = _temperature_unit(hub)
     return packed
 
 
@@ -238,6 +241,10 @@ def collect_once(hub: Hub) -> int:
     if hub.stopping():
         return written
     roll_power(hub)
+    roll_sensors(hub)
+    from wakehub.alerts import evaluate_hub
+
+    evaluate_hub(hub)
     _purge(hub)
     return written
 
@@ -281,11 +288,43 @@ def _collect_plugs(hub: Hub) -> int:
                 samples.append((metric, status[metric], unit))
         record(hub, "plug", plug["id"], plug.get("device_id"), samples)
         count += len(samples)
+        count += _record_channel_watts(hub, plug, status)
+        count += record_plug_sensors(hub, plug, status)
         if status.get("power_w") is not None:
             remember_live_watts(hub, plug["id"], status["power_w"])
         if plug.get("kind") == "shelly":
             _refresh_shelly_firmware(hub, plug["id"], client)
     return count
+
+
+def channel_source_kind(component: str, channel_id: int) -> str:
+    return f"plug_channel:{component}:{int(channel_id)}"
+
+
+def parse_channel_source(source_kind: str) -> tuple[str, int] | None:
+    if not isinstance(source_kind, str) or not source_kind.startswith("plug_channel:"):
+        return None
+    _prefix, _, rest = source_kind.partition(":")
+    component, _, ident = rest.partition(":")
+    if not component or ident == "":
+        return None
+    try:
+        return component, int(ident)
+    except ValueError:
+        return None
+
+
+def _record_channel_watts(hub: Hub, plug: dict, status: dict) -> int:
+    written = 0
+    for channel in status.get("channels") or []:
+        watts = channel.get("power_w")
+        component = channel.get("component")
+        ident = channel.get("id")
+        if watts is None or not component or ident is None:
+            continue
+        note_power(hub, channel_source_kind(str(component), int(ident)), plug["id"], plug.get("device_id"), float(watts))
+        written += 1
+    return written
 
 
 def _collect_ups(hub: Hub) -> int:
@@ -581,7 +620,7 @@ def power_log(
     ]
     points_total = _series_count(hub, "power_buckets", fine_where, fine_params)
     rollups_total = _series_count(hub, "power_rollups", roll_where, roll_params)
-    return {
+    payload = {
         "source_kind": source_kind,
         "source_id": source_id,
         "timezone": "UTC",
@@ -596,6 +635,70 @@ def power_log(
         "rollups_total": rollups_total,
         "has_more": offset + len(points) < points_total or offset + len(rollups) < rollups_total,
     }
+    if source_kind == "plug":
+        payload["channels"] = _plug_channel_logs(
+            hub,
+            source_id,
+            since=since,
+            until=until,
+            limit=limit,
+            offset=offset,
+            newest=newest,
+        )
+        payload["sensors"] = _plug_sensor_logs(
+            hub,
+            source_id,
+            since=since,
+            until=until,
+            limit=limit,
+            offset=offset,
+            newest=newest,
+        )
+        payload["temperature_unit"] = _temperature_unit(hub)
+    return payload
+
+
+def _plug_channel_logs(
+    hub: Hub,
+    plug_id: int,
+    *,
+    since: str | None,
+    until: str | None,
+    limit: int,
+    offset: int,
+    newest: bool,
+) -> list[dict[str, Any]]:
+    kinds = [
+        row["source_kind"]
+        for row in hub.query(
+            """
+            SELECT source_kind FROM power_buckets WHERE source_id = ? AND source_kind LIKE 'plug_channel:%'
+            UNION
+            SELECT source_kind FROM power_rollups WHERE source_id = ? AND source_kind LIKE 'plug_channel:%'
+            ORDER BY source_kind
+            """,
+            (plug_id, plug_id),
+        )
+    ]
+    series = []
+    for kind in kinds:
+        parsed = parse_channel_source(kind)
+        if parsed is None:
+            continue
+        component, ident = parsed
+        log = power_log(hub, kind, plug_id, since=since, until=until, limit=limit, offset=offset, newest=newest)
+        series.append(
+            {
+                "component": component,
+                "id": ident,
+                "points": log["points"],
+                "rollups": log["rollups"],
+                "points_total": log["points_total"],
+                "rollups_total": log["rollups_total"],
+                "has_more": log["has_more"],
+            }
+        )
+    return series
 
 
 def _series_count(hub: Hub, table: str, where: list[str], params: list[Any]) -> int:
@@ -707,6 +810,420 @@ def backfill_power_buckets(hub: Hub) -> None:
             "INSERT INTO settings (key, value) VALUES ('power_buckets_backfill', '1') "
             "ON CONFLICT(key) DO UPDATE SET value = '1'"
         )
+
+
+def sensor_source_kind(component: str, sensor_id: int) -> str:
+    return f"plug_sensor:{component}:{int(sensor_id)}"
+
+
+def parse_sensor_source(source_kind: str) -> tuple[str, int] | None:
+    if not isinstance(source_kind, str) or not source_kind.startswith("plug_sensor:"):
+        return None
+    _prefix, _, rest = source_kind.partition(":")
+    component, _, ident = rest.partition(":")
+    if not component or ident == "":
+        return None
+    try:
+        return component, int(ident)
+    except ValueError:
+        return None
+
+
+def sensor_key(component: str, sensor_id: int) -> str:
+    return f"{component}:{int(sensor_id)}"
+
+
+def _temperature_unit(hub: Hub) -> str:
+    from wakehub.inventory import public_settings
+
+    return public_settings(hub)["temperature_unit"]
+
+
+def _json_object(raw) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def note_sensor(
+    hub: Hub,
+    source_kind: str,
+    source_id: int,
+    device_id: int | None,
+    metric: str,
+    value: float,
+    *,
+    when: str | None = None,
+    minutes: int | None = None,
+) -> None:
+    stamp = when or utcnow()
+    start = align_minutes(stamp, minutes if minutes is not None else _fine_minutes(hub))
+    hub.write(
+        """
+        INSERT INTO sensor_buckets (source_kind, source_id, device_id, metric, bucket_start, min_v, mean_v, max_v, samples)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+        ON CONFLICT(source_kind, source_id, metric, bucket_start) DO UPDATE SET
+            min_v = MIN(sensor_buckets.min_v, excluded.min_v),
+            mean_v = (sensor_buckets.mean_v * sensor_buckets.samples + excluded.mean_v) / (sensor_buckets.samples + 1),
+            max_v = MAX(sensor_buckets.max_v, excluded.max_v),
+            samples = sensor_buckets.samples + 1,
+            device_id = COALESCE(excluded.device_id, sensor_buckets.device_id)
+        """,
+        (source_kind, source_id, device_id, metric, start, float(value), float(value), float(value)),
+    )
+
+
+def roll_sensors(hub: Hub, *, now: datetime | None = None) -> int:
+    moment = now or datetime.now(timezone.utc)
+    cutoff = (moment - timedelta(days=_fine_days(hub))).replace(microsecond=0).isoformat()
+    hours = _rollup_hours(hub)
+    rows = hub.query(
+        "SELECT * FROM sensor_buckets WHERE bucket_start < ? ORDER BY bucket_start",
+        (cutoff,),
+    )
+    if not rows:
+        return 0
+    groups: dict[tuple, dict[str, Any]] = {}
+    ids: list[int] = []
+    for row in rows:
+        ids.append(row["id"])
+        start = align_hours(row["bucket_start"], hours)
+        key = (row["source_kind"], row["source_id"], row["metric"], start)
+        slot = groups.get(key)
+        if slot is None:
+            groups[key] = {
+                "device_id": row["device_id"],
+                "total": row["mean_v"] * row["samples"],
+                "count": row["samples"],
+                "low": row["min_v"],
+                "high": row["max_v"],
+            }
+            continue
+        slot["total"] += row["mean_v"] * row["samples"]
+        slot["count"] += row["samples"]
+        slot["low"] = min(slot["low"], row["min_v"])
+        slot["high"] = max(slot["high"], row["max_v"])
+        if row["device_id"] is not None:
+            slot["device_id"] = row["device_id"]
+    with hub.transaction():
+        for (kind, source_id, metric, start), slot in groups.items():
+            existing = hub.query_one(
+                """
+                SELECT id, min_v, mean_v, max_v, samples FROM sensor_rollups
+                WHERE source_kind = ? AND source_id = ? AND metric = ? AND window_start = ? AND window_hours = ?
+                """,
+                (kind, source_id, metric, start, hours),
+            )
+            if existing:
+                count = existing["samples"] + slot["count"]
+                mean = (existing["mean_v"] * existing["samples"] + slot["total"]) / count
+                hub.write(
+                    "UPDATE sensor_rollups SET min_v = ?, mean_v = ?, max_v = ?, samples = ?, device_id = ? WHERE id = ?",
+                    (min(existing["min_v"], slot["low"]), mean, max(existing["max_v"], slot["high"]), count, slot["device_id"], existing["id"]),
+                )
+            else:
+                hub.write(
+                    """
+                    INSERT INTO sensor_rollups (source_kind, source_id, device_id, metric, window_start, window_hours, min_v, mean_v, max_v, samples)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (kind, source_id, slot["device_id"], metric, start, hours, slot["low"], slot["total"] / slot["count"], slot["high"], slot["count"]),
+                )
+        marks = ",".join("?" for _ in ids)
+        hub.write(f"DELETE FROM sensor_buckets WHERE id IN ({marks})", tuple(ids))
+    return len(ids)
+
+
+def record_plug_sensors(hub: Hub, plug: dict, status: dict) -> int:
+    written = 0
+    now = utcnow()
+    live = _json_object(plug.get("live_sensors"))
+    stored = hub.query_one("SELECT live_sensors, device_id FROM plugs WHERE id = ?", (plug["id"],))
+    if stored:
+        live = _json_object(stored["live_sensors"])
+        device_id = stored["device_id"]
+    else:
+        device_id = plug.get("device_id")
+    samples = []
+    for sensor in status.get("sensors") or []:
+        component = sensor.get("component")
+        ident = sensor.get("id")
+        if component not in {"temperature", "humidity"} or ident is None:
+            continue
+        key = sensor_key(str(component), int(ident))
+        metric = "temperature_c" if component == "temperature" else "humidity"
+        unit = "C" if component == "temperature" else "%"
+        value = sensor.get(metric)
+        if value is None:
+            continue
+        kind = sensor_source_kind(str(component), int(ident))
+        samples.append((kind, metric, float(value), unit))
+        note_sensor(hub, kind, plug["id"], device_id, metric, float(value), when=now)
+        live[key] = {metric: float(value), "at": now, "component": component, "id": int(ident)}
+        written += 1
+    if samples:
+        hub.write_many(
+            [
+                (
+                    """
+                    INSERT INTO metric_samples (recorded_at, source_kind, source_id, device_id, metric, value, unit)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (now, kind, plug["id"], device_id, metric, value, unit),
+                )
+                for kind, metric, value, unit in samples
+            ]
+        )
+    hub.write("UPDATE plugs SET live_sensors = ? WHERE id = ?", (json.dumps(live), plug["id"]))
+    return written
+
+
+def remember_live_sensors(hub: Hub, plug_id: int, sensors: list[dict]) -> None:
+    row = hub.query_one("SELECT live_sensors FROM plugs WHERE id = ?", (plug_id,))
+    live = _json_object(row["live_sensors"] if row else {})
+    now = utcnow()
+    for sensor in sensors or []:
+        component = sensor.get("component")
+        ident = sensor.get("id")
+        if component not in {"temperature", "humidity"} or ident is None:
+            continue
+        metric = "temperature_c" if component == "temperature" else "humidity"
+        value = sensor.get(metric)
+        if value is None:
+            continue
+        live[sensor_key(str(component), int(ident))] = {
+            metric: float(value),
+            "at": now,
+            "component": component,
+            "id": int(ident),
+        }
+    hub.write("UPDATE plugs SET live_sensors = ? WHERE id = ?", (json.dumps(live), plug_id))
+
+
+def live_plug_sensors(hub: Hub, plug_id: int) -> list[dict[str, Any]]:
+    row = hub.query_one("SELECT sensor_names, live_sensors FROM plugs WHERE id = ?", (plug_id,))
+    if row is None:
+        return []
+    names = _json_object(row["sensor_names"])
+    live = _json_object(row["live_sensors"])
+    unit = _temperature_unit(hub)
+    sensors = []
+    for key, reading in live.items():
+        if not isinstance(reading, dict):
+            continue
+        component = reading.get("component") or str(key).split(":")[0]
+        ident = reading.get("id")
+        if ident is None and ":" in str(key):
+            try:
+                ident = int(str(key).split(":", 1)[1])
+            except ValueError:
+                continue
+        sensors.append(_present_sensor(hub, component, ident, reading, names.get(key) or "", unit))
+    sensors.sort(key=lambda item: (str(item.get("component")), int(item.get("id") or 0)))
+    return sensors
+
+
+def enrich_plug_sensors(hub: Hub, plug_id: int, status: dict[str, Any]) -> dict[str, Any]:
+    row = hub.query_one("SELECT sensor_names, live_sensors FROM plugs WHERE id = ?", (plug_id,))
+    names = _json_object(row["sensor_names"] if row else {})
+    live = _json_object(row["live_sensors"] if row else {})
+    unit = _temperature_unit(hub)
+    stale_after = _stale_after(hub)
+    now = datetime.now(timezone.utc)
+    enriched = []
+    seen = set()
+    for sensor in status.get("sensors") or []:
+        component = sensor.get("component")
+        ident = sensor.get("id")
+        if component is None or ident is None:
+            enriched.append(sensor)
+            continue
+        key = sensor_key(str(component), int(ident))
+        seen.add(key)
+        current = dict(sensor)
+        metric = "temperature_c" if component == "temperature" else "humidity" if component == "humidity" else None
+        last = live.get(key) if isinstance(live.get(key), dict) else {}
+        if metric and current.get(metric) is None and last.get(metric) is not None:
+            current[metric] = last.get(metric)
+            current["recorded_at"] = last.get("at")
+        elif metric and current.get(metric) is not None:
+            current["recorded_at"] = utcnow()
+        elif metric:
+            current["recorded_at"] = last.get("at")
+        current["name"] = names.get(key) or ""
+        current["temperature_unit"] = unit
+        if current.get("temperature_c") is not None:
+            current["temperature"] = _display_temperature(current["temperature_c"], unit)
+        if current.get("recorded_at"):
+            current["age_seconds"] = max(0, int((now - _parse_stamp(current["recorded_at"])).total_seconds()))
+            current["stale"] = current["age_seconds"] >= stale_after
+        elif metric:
+            current["stale"] = True
+        enriched.append(current)
+    for key, reading in live.items():
+        if key in seen or not isinstance(reading, dict):
+            continue
+        component = reading.get("component") or str(key).split(":")[0]
+        ident = reading.get("id")
+        enriched.append(_present_sensor(hub, component, ident, reading, names.get(key) or "", unit))
+    status["sensors"] = enriched
+    status["temperature_unit"] = unit
+    status["sensor_names"] = names
+    return status
+
+
+def _stale_after(hub: Hub) -> int:
+    try:
+        from wakehub.alerts import alert_settings
+
+        return int(alert_settings(hub)["alert_stale_seconds"])
+    except Exception:
+        return 1800
+
+
+def _present_sensor(hub: Hub, component, ident, reading: dict, name: str, unit: str) -> dict[str, Any]:
+    row = {
+        "component": component,
+        "id": ident,
+        "name": name,
+        "temperature_unit": unit,
+        "recorded_at": reading.get("at"),
+        "stale": True,
+    }
+    if reading.get("temperature_c") is not None:
+        row["temperature_c"] = reading["temperature_c"]
+        row["temperature"] = _display_temperature(reading["temperature_c"], unit)
+    if reading.get("humidity") is not None:
+        row["humidity"] = reading["humidity"]
+    if row.get("recorded_at"):
+        row["age_seconds"] = max(0, int((datetime.now(timezone.utc) - _parse_stamp(row["recorded_at"])).total_seconds()))
+        row["stale"] = row["age_seconds"] >= _stale_after(hub)
+    return row
+
+
+def _display_temperature(celsius: float, unit: str) -> float:
+    if unit == "F":
+        return round(float(celsius) * 9 / 5 + 32, 1)
+    return round(float(celsius), 1)
+
+
+def _plug_sensor_logs(
+    hub: Hub,
+    plug_id: int,
+    *,
+    since: str | None,
+    until: str | None,
+    limit: int,
+    offset: int,
+    newest: bool,
+) -> list[dict[str, Any]]:
+    kinds = [
+        (row["source_kind"], row["metric"])
+        for row in hub.query(
+            """
+            SELECT source_kind, metric FROM sensor_buckets WHERE source_id = ?
+            UNION
+            SELECT source_kind, metric FROM sensor_rollups WHERE source_id = ?
+            ORDER BY source_kind, metric
+            """,
+            (plug_id, plug_id),
+        )
+    ]
+    names = {}
+    stored = hub.query_one("SELECT sensor_names FROM plugs WHERE id = ?", (plug_id,))
+    if stored:
+        names = _json_object(stored["sensor_names"])
+    series = []
+    for kind, metric in kinds:
+        parsed = parse_sensor_source(kind)
+        if parsed is None:
+            continue
+        component, ident = parsed
+        log = sensor_log(hub, kind, plug_id, metric, since=since, until=until, limit=limit, offset=offset, newest=newest)
+        series.append(
+            {
+                "component": component,
+                "id": ident,
+                "name": names.get(sensor_key(component, ident)) or "",
+                "metric": metric,
+                "unit": "C" if metric == "temperature_c" else "%",
+                "points": log["points"],
+                "rollups": log["rollups"],
+                "points_total": log["points_total"],
+                "rollups_total": log["rollups_total"],
+                "has_more": log["has_more"],
+            }
+        )
+    return series
+
+
+def sensor_log(
+    hub: Hub,
+    source_kind: str,
+    source_id: int,
+    metric: str,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    limit: int = 2000,
+    offset: int = 0,
+    newest: bool = False,
+) -> dict[str, Any]:
+    limit = max(1, min(int(limit), 30000))
+    offset = max(0, int(offset))
+    start = _utc_bound(since)
+    end = _utc_bound(until)
+    newest_first = bool(newest) or (start is None and end is None)
+    fine_where = ["source_kind = ?", "source_id = ?", "metric = ?"]
+    roll_where = ["source_kind = ?", "source_id = ?", "metric = ?"]
+    fine_params: list[Any] = [source_kind, source_id, metric]
+    roll_params: list[Any] = [source_kind, source_id, metric]
+    if start:
+        fine_where.append("bucket_start >= ?")
+        roll_where.append("window_start >= ?")
+        fine_params.append(start)
+        roll_params.append(start)
+    if end:
+        fine_where.append("bucket_start < ?")
+        roll_where.append("window_start < ?")
+        fine_params.append(end)
+        roll_params.append(end)
+    fine_rows = _series_page(
+        hub,
+        "SELECT bucket_start AS at, min_v, mean_v, max_v FROM sensor_buckets WHERE " + " AND ".join(fine_where),
+        fine_params,
+        newest_first=newest_first,
+        limit=limit,
+        offset=offset,
+    )
+    roll_rows = _series_page(
+        hub,
+        "SELECT window_start AS at, window_hours, min_v, mean_v, max_v FROM sensor_rollups WHERE " + " AND ".join(roll_where),
+        roll_params,
+        newest_first=newest_first,
+        limit=limit,
+        offset=offset,
+    )
+    points = [{"at": row["at"], "min": _round(row["min_v"]), "mean": _round(row["mean_v"]), "max": _round(row["max_v"])} for row in fine_rows]
+    rollups = [
+        {"at": row["at"], "min": _round(row["min_v"]), "mean": _round(row["mean_v"]), "max": _round(row["max_v"]), "hours": row["window_hours"]}
+        for row in roll_rows
+    ]
+    points_total = _series_count(hub, "sensor_buckets", fine_where, fine_params)
+    rollups_total = _series_count(hub, "sensor_rollups", roll_where, roll_params)
+    return {
+        "points": points,
+        "rollups": rollups,
+        "points_total": points_total,
+        "rollups_total": rollups_total,
+        "has_more": offset + len(points) < points_total or offset + len(rollups) < rollups_total,
+    }
 
 
 def start_poller(hub: Hub) -> threading.Event:

@@ -206,6 +206,10 @@ def build_server() -> MCPServer:
         power_fine_minutes: int | None = None,
         power_fine_days: int | None = None,
         power_rollup_hours: int | None = None,
+        temperature_unit: str | None = None,
+        alert_delay_seconds: int | None = None,
+        alert_stale_seconds: int | None = None,
+        alert_webhook_url: str | None = None,
         session_days: int | None = None,
         scan_keep: int | None = None,
         scan_keep_days: int | None = None,
@@ -227,6 +231,14 @@ def build_server() -> MCPServer:
             payload["power_fine_days"] = power_fine_days
         if power_rollup_hours is not None:
             payload["power_rollup_hours"] = power_rollup_hours
+        if temperature_unit is not None:
+            payload["temperature_unit"] = temperature_unit
+        if alert_delay_seconds is not None:
+            payload["alert_delay_seconds"] = alert_delay_seconds
+        if alert_stale_seconds is not None:
+            payload["alert_stale_seconds"] = alert_stale_seconds
+        if alert_webhook_url is not None:
+            payload["alert_webhook_url"] = alert_webhook_url
         if session_days is not None:
             payload["session_days"] = session_days
         if scan_keep is not None:

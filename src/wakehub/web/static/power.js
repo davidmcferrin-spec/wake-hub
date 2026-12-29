@@ -138,7 +138,8 @@ function hardwareFields(kind, record) {
     const protocol = choice("protocol", [["auto", "Auto"], ["xor", "XOR 9999"], ["klap", "KLAP"]], current.protocol || "auto");
     const user = `<div class="pair"><label>Username<input name="username" value="${shown("username")}"></label><label>Password${password("password")}</label></div>`;
     const switchId = `<label>Switch<input name="switch_id" type="number" value="${shown("switch_id", "0")}"></label>`;
-    return `${name}${hostPort}<div class="pair"><label>Kind${plugKind}</label><label>Protocol${protocol}</label></div><label class="check"><input type="checkbox" name="insecure_tls" ${checked("insecure_tls")}> Allow self-signed certificate</label>${user}<div class="pair">${switchId}${linked}</div>${saved}${tagsField}`;
+    const sensors = editing ? sensorNameFields(current) : "";
+    return `${name}${hostPort}<div class="pair"><label>Kind${plugKind}</label><label>Protocol${protocol}</label></div><label class="check"><input type="checkbox" name="insecure_tls" ${checked("insecure_tls")}> Allow self-signed certificate</label>${user}<div class="pair">${switchId}${linked}</div>${saved}${tagsField}${sensors}`;
   }
   const version = choice("snmp_version", [["1", "SNMP v1"], ["2c", "SNMP v2c"], ["3", "SNMP v3"]], current.snmp_version || "2c");
   const authProto = choice("v3_auth_proto", [["sha", "sha"], ["md5", "md5"], ["none", "none"]], current.v3_auth_proto || "sha");
@@ -155,7 +156,7 @@ const HARDWARE_FIELDS = {
   pdu: "credential_profile_id,host,insecure_tls,name,outlet_names,password,port,tags,use_tls,username",
   amt: "credential_profile_id,device_id,host,insecure_tls,name,password,port,tags,use_tls,username",
   jetkvm: "credential_profile_id,device_id,extension,host,insecure_tls,name,password,poll_metrics,port,tags,use_tls,username",
-  plug: "credential_profile_id,device_id,host,insecure_tls,kind,name,password,port,protocol,switch_id,tags,username",
+  plug: "credential_profile_id,device_id,host,insecure_tls,kind,name,password,port,protocol,sensor_alerts,sensor_names,switch_id,tags,username",
   ups: "community,credential_profile_id,device_id,host,name,port,snmp_version,tags,v3_auth,v3_auth_proto,v3_priv,v3_priv_proto,v3_user",
   roku: "device_id,host,name,port,tags",
   samsung: "device_id,host,mac,name,tags",
@@ -204,6 +205,29 @@ function payloadFrom(form) {
   }
   if (form.elements.tags) {
     payload.tags = String(form.elements.tags.value || "").split(/[\s,]+/).map((item) => item.trim()).filter(Boolean);
+  }
+  const sensorBoxes = [...form.querySelectorAll("[data-sensor-name]")];
+  if (sensorBoxes.length) {
+    payload.sensor_names = {};
+    sensorBoxes.forEach((box) => {
+      payload.sensor_names[box.dataset.sensorName] = box.value.trim();
+    });
+  }
+  const alertBoxes = [...form.querySelectorAll("[data-sensor-alert]")];
+  if (alertBoxes.length) {
+    payload.sensor_alerts = payload.sensor_alerts || {};
+    alertBoxes.forEach((box) => {
+      const key = box.dataset.sensorAlert;
+      payload.sensor_alerts[key] = payload.sensor_alerts[key] || {};
+      const field = box.dataset.alertField;
+      if (field === "role") payload.sensor_alerts[key].role = box.value;
+      if (field === "high_c" || field === "low_c") {
+        payload.sensor_alerts[key][field] = box.value === "" ? null : setpointCelsius(box.value);
+      }
+      if (field === "delay_seconds") {
+        payload.sensor_alerts[key][field] = box.value === "" ? null : Number(box.value);
+      }
+    });
   }
   for (const key of ["port", "device_id", "switch_id", "credential_profile_id"]) {
     if (!form.elements[key]) continue;
@@ -535,17 +559,20 @@ window.hardwareControls = function (kind, item, full) {
     }) : "";
     const more = full ? `
         <button type="button" class="ghost" data-cap="plug_status" data-fields="" data-id="${id}">Read status</button>
-        <button type="button" class="ghost" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="toggle">Toggle</button>
-        <button type="button" class="danger" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="cycle">Cycle</button>` : `
+        <button type="button" class="ghost" data-cap="plug_power" data-fields="action,brightness,channel,component,confirm,ct,cycle_seconds,rgb,white" data-id="${id}" data-action="toggle">Toggle</button>
+        <button type="button" class="danger" data-cap="plug_power" data-fields="action,brightness,channel,component,confirm,ct,cycle_seconds,rgb,white" data-id="${id}" data-action="cycle">Cycle</button>` : `
         <button type="button" class="ghost" data-cap="plug_status" data-fields="" data-id="${id}">Status</button>`;
     return `
       ${statusPill(`plug-${id}`, "Checking")}
       ${typeof liveWatts === "function" ? liveWatts(id, item.power_w, item.power_w_at) : ""}
+      ${(() => { const modelText = [item.shelly_label, item.shelly_profile].filter(Boolean).join(" · "); return `<p class="sub${modelText ? "" : " hidden"}" data-shelly-model="plug-${id}">${escapeHtml(modelText)}</p>`; })()}
+      <div class="shelly-sensors" data-shelly-sensors="plug-${id}">${(item.sensors || []).map(shellySensorHtml).join("")}</div>
+      <div class="shelly-channels" data-shelly-channels="plug-${id}"></div>
       <div id="plug-log-${id}">${meter}</div>
       ${typeof historyButton === "function" ? historyButton(id) : ""}
       <div class="row-actions">
-        <button type="button" class="primary" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="on">On</button>
-        <button type="button" class="danger" data-cap="plug_power" data-fields="action,confirm,cycle_seconds" data-id="${id}" data-action="off">Off</button>
+        <button type="button" class="primary" data-cap="plug_power" data-fields="action,brightness,channel,component,confirm,ct,cycle_seconds,rgb,white" data-id="${id}" data-action="on">On</button>
+        <button type="button" class="danger" data-cap="plug_power" data-fields="action,brightness,channel,component,confirm,ct,cycle_seconds,rgb,white" data-id="${id}" data-action="off">Off</button>
         ${more}
       </div>`;
   }
@@ -632,6 +659,198 @@ function markFresh(node) {
   node.dataset.freshAt = String(Date.now());
 }
 
+function paintShelly(id, data) {
+  const label = [data.label, data.profile, data.pill_mode].filter(Boolean).join(" · ");
+  document.querySelectorAll(`[data-shelly-model="plug-${id}"]`).forEach((node) => {
+    if (label) {
+      node.textContent = label;
+      node.classList.remove("hidden");
+    }
+  });
+  document.querySelectorAll(`[data-shelly-channels="plug-${id}"]`).forEach((root) => {
+    const channels = data.channels || [];
+    if (!channels.length && data.controllable !== false) {
+      root.innerHTML = "";
+    } else {
+      const signature = channels.map((channel) => `${channel.component}:${channel.id}`).join(",") + (data.controllable === false ? "|ro" : "");
+      if (root.dataset.signature !== signature) {
+        root.dataset.signature = signature;
+        root.innerHTML = channels.map((channel) => shellyChannelHtml(id, channel)).join("") + (data.controllable === false ? `<p class="sub">No switch output in this mode.</p>` : "");
+      }
+    }
+    channels.forEach((channel) => {
+      const rowKey = `${String(channel.component || "")}-${Number(channel.id)}`;
+      const row = root.querySelector(`[data-channel-row="${CSS.escape(rowKey)}"]`);
+      if (!row) return;
+      const watts = row.querySelector("[data-channel-watts]");
+      if (watts) watts.textContent = typeof channel.power_w === "number" ? `${channel.power_w} W` : "";
+      const state = row.querySelector("[data-channel-state]");
+      if (state) state.textContent = channel.on ? "On" : "Off";
+      row.querySelectorAll("input").forEach((input) => {
+        if (document.activeElement === input) return;
+        if (input.dataset.field === "brightness" && channel.brightness != null) input.value = Number(channel.brightness);
+        if (input.dataset.field === "white" && channel.white != null) input.value = Number(channel.white);
+        if (input.dataset.field === "ct") {
+          const span = Array.isArray(channel.ct_range) ? channel.ct_range : [];
+          const low = Number(span[0]);
+          const high = Number(span[1]);
+          if (Number.isFinite(low)) input.min = String(low);
+          if (Number.isFinite(high)) input.max = String(high);
+          if (channel.ct != null) input.value = Number(channel.ct);
+        }
+        if (input.dataset.field === "rgb" && Array.isArray(channel.rgb)) input.value = rgbHex(channel.rgb);
+      });
+    });
+  });
+  document.querySelectorAll(`[data-shelly-sensors="plug-${id}"]`).forEach((root) => {
+    const sensors = data.sensors || [];
+    if (!sensors.length) return;
+    const signature = sensors.map((sensor) => `${sensor.component}:${sensor.id}`).join(",");
+    if (root.dataset.signature !== signature) {
+      root.dataset.signature = signature;
+      root.innerHTML = sensors.map(shellySensorHtml).join("");
+    }
+    sensors.forEach((sensor) => {
+      const sensorKey = `${String(sensor.component || "")}-${Number(sensor.id)}`;
+      const node = root.querySelector(`[data-sensor="${CSS.escape(sensorKey)}"]`);
+      if (node) {
+        node.textContent = sensorText(sensor);
+        node.dataset.stale = sensor.stale ? "1" : "";
+      }
+    });
+  });
+}
+
+function shellyNumber(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
+function shellyChannelHtml(plugId, channel) {
+  const fields = "action,brightness,channel,component,confirm,ct,cycle_seconds,rgb,white";
+  const component = String(channel.component || "");
+  const ident = shellyNumber(channel.id, 0);
+  const plug = shellyNumber(plugId, 0);
+  const brightness = shellyNumber(channel.brightness, 0);
+  const whiteLevel = shellyNumber(channel.white, 0);
+  const span = Array.isArray(channel.ct_range) ? channel.ct_range : [];
+  const ctMin = shellyNumber(span[0], 1000);
+  const ctMax = shellyNumber(span[1], 20000);
+  const ctValue = channel.ct == null || channel.ct === "" ? "" : shellyNumber(channel.ct, "");
+  const bright = component === "switch" ? "" : `<label>Level <input data-field="brightness" type="range" min="0" max="100" value="${brightness}" aria-label="Brightness"></label>`;
+  const color = component === "rgb" || component === "rgbw" ? `<label>Color <input data-field="rgb" type="color" value="${escapeHtml(rgbHex(channel.rgb || [0, 0, 0]))}" aria-label="Color"></label>` : "";
+  const white = component === "rgbw" ? `<label>White <input data-field="white" type="range" min="0" max="255" value="${whiteLevel}" aria-label="White"></label>` : "";
+  const ct = component === "cct" ? `<label>K <input data-field="ct" type="number" min="${ctMin}" max="${ctMax}" value="${ctValue}" aria-label="Color temperature"></label>` : "";
+  const watts = typeof channel.power_w === "number" ? `${shellyNumber(channel.power_w, 0)} W` : "";
+  return `<div class="shelly-channel" data-channel-row="${escapeHtml(component)}-${ident}">
+    <span class="sub">${escapeHtml(channelTitle(channel))}</span>
+    <span class="sub" data-channel-state>${channel.on ? "On" : "Off"}</span>
+    <button type="button" class="ghost" data-cap="plug_power" data-fields="${fields}" data-id="${plug}" data-action="on" data-channel="${ident}" data-component="${escapeHtml(component)}">On</button>
+    <button type="button" class="ghost" data-cap="plug_power" data-fields="${fields}" data-id="${plug}" data-action="off" data-channel="${ident}" data-component="${escapeHtml(component)}">Off</button>
+    ${bright}${color}${white}${ct}
+    <span class="sub" data-channel-watts>${escapeHtml(watts)}</span>
+  </div>`;
+}
+
+function shellySensorHtml(sensor) {
+  const component = String(sensor.component || "");
+  const ident = shellyNumber(sensor.id, 0);
+  return `<p class="sub" data-sensor="${escapeHtml(component)}-${ident}">${escapeHtml(sensorText(sensor))}</p>`;
+}
+
+function channelTitle(channel) {
+  const names = { light: "Light", rgb: "Color", rgbw: "Color", cct: "White", switch: "Switch" };
+  return `${names[channel.component] || channel.component} ${Number(channel.id) + 1}`;
+}
+
+function rgbHex(rgb) {
+  return `#${rgb.slice(0, 3).map((value) => Number(value).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function temperatureUnit() {
+  return (window.state && state.settings && state.settings.temperature_unit) || "F";
+}
+
+function displayTemperature(celsius) {
+  const value = Number(celsius);
+  if (!Number.isFinite(value)) return "";
+  if (temperatureUnit() === "C") return `${value.toFixed(1)} °C`;
+  return `${(value * 9 / 5 + 32).toFixed(1)} °F`;
+}
+
+function setpointDisplay(celsius) {
+  if (celsius == null || celsius === "") return "";
+  const value = Number(celsius);
+  if (!Number.isFinite(value)) return "";
+  if (temperatureUnit() === "C") return String(Math.round(value * 10) / 10);
+  return String(Math.round((value * 9 / 5 + 32) * 10) / 10);
+}
+
+function setpointCelsius(display) {
+  const value = Number(display);
+  if (!Number.isFinite(value)) return null;
+  if (temperatureUnit() === "C") return Math.round(value * 10) / 10;
+  return Math.round(((value - 32) * 5 / 9) * 10) / 10;
+}
+
+function sensorAge(sensor) {
+  if (!sensor.recorded_at) return "";
+  const age = typeof wattsAge === "function" ? wattsAge(sensor.recorded_at, Boolean(sensor.stale)) : "";
+  return sensor.stale ? `stale${age ? ` · ${age}` : ""}` : age;
+}
+
+function sensorText(sensor) {
+  const title = sensor.name || (sensor.component === "temperature" ? `Temperature ${Number(sensor.id) + 1}` : sensor.component === "humidity" ? `Humidity ${Number(sensor.id) + 1}` : sensor.component);
+  let reading = "";
+  if (sensor.component === "temperature") reading = sensor.temperature_c == null ? "Temperature unavailable" : displayTemperature(sensor.temperature_c);
+  else if (sensor.component === "humidity") reading = sensor.humidity == null ? "Humidity unavailable" : `${sensor.humidity}% humidity`;
+  else if (sensor.component === "voltmeter") reading = sensor.voltage_v == null ? "Voltage unavailable" : `${sensor.voltage_v} V`;
+  else if (sensor.component === "input") reading = sensor.state == null ? "Input" : sensor.state ? "Input on" : "Input off";
+  else reading = sensor.component;
+  const age = sensor.component === "temperature" || sensor.component === "humidity" ? sensorAge(sensor) : "";
+  const alert = sensor.alert ? sensor.alert : "";
+  return [title, reading, age, alert].filter(Boolean).join(" · ");
+}
+
+function sensorNameFields(record) {
+  const names = record.sensor_names || {};
+  const sensors = (record.sensors || []).filter((sensor) => sensor.component === "temperature" || sensor.component === "humidity");
+  if (!sensors.length) return `<p class="sub">Sensor names appear after this plug reports a temperature or humidity probe.</p>`;
+  const rules = record.sensor_alerts || {};
+  return sensors.map((sensor) => {
+    const key = `${sensor.component}:${Number(sensor.id)}`;
+    const label = names[key] || sensor.name || key;
+    const rule = rules[key] || {};
+    const role = rule.role || "other";
+    const unit = temperatureUnit();
+    const high = escapeHtml(setpointDisplay(rule.high_c));
+    const low = escapeHtml(setpointDisplay(rule.low_c));
+    const delay = rule.delay_seconds == null || rule.delay_seconds === "" ? "" : escapeHtml(Number(rule.delay_seconds));
+    return `<label>${escapeHtml(key)} name<input data-sensor-name="${escapeHtml(key)}" value="${escapeHtml(names[key] || "")}" placeholder="${escapeHtml(label)}" aria-label="Name for ${escapeHtml(key)}"></label>
+      <label>${escapeHtml(key)} role<select data-sensor-alert="${escapeHtml(key)}" data-alert-field="role"><option value="refrigerator"${role === "refrigerator" ? " selected" : ""}>Refrigerator</option><option value="freezer"${role === "freezer" ? " selected" : ""}>Freezer</option><option value="other"${role === "other" ? " selected" : ""}>Other</option></select></label>
+      <label>${escapeHtml(key)} high ${escapeHtml(unit)}<input data-sensor-alert="${escapeHtml(key)}" data-alert-field="high_c" type="number" step="0.1" value="${high}" aria-label="High set point for ${escapeHtml(key)}"></label>
+      <label>${escapeHtml(key)} low ${escapeHtml(unit)}<input data-sensor-alert="${escapeHtml(key)}" data-alert-field="low_c" type="number" step="0.1" value="${low}" aria-label="Low set point for ${escapeHtml(key)}"></label>
+      <label>${escapeHtml(key)} delay seconds<input data-sensor-alert="${escapeHtml(key)}" data-alert-field="delay_seconds" type="number" min="0" value="${delay}" aria-label="Alert delay for ${escapeHtml(key)}"></label>`;
+  }).join("");
+}
+
+window.pollAlerts = async function () {
+  const banner = document.getElementById("alert-banner");
+  if (!banner) return;
+  try {
+    const alerts = await api("GET", "/api/v1/alerts");
+    if (!alerts.length) {
+      banner.classList.add("hidden");
+      banner.textContent = "";
+      return;
+    }
+    banner.textContent = alerts.map((alert) => alert.message).join(" · ");
+    banner.classList.remove("hidden");
+  } catch (_error) {
+    /* a missed alert poll leaves the last banner in place */
+  }
+};
+
 function paintPlugWatts(id, watts, at, failed) {
   const number = typeof watts === "number";
   document.querySelectorAll(`[data-live-watts="plug-${id}"]`).forEach((node) => {
@@ -691,25 +910,47 @@ async function loadPowerHistory(plugId, append) {
   params.set("offset", String(offset));
   params.set("newest", "true");
   const data = await api("GET", `/api/v1/plugs/${plugId}/power-log?${params}`);
+  const channelRows = (data.channels || []).flatMap((channel) => {
+    const name = channelTitle(channel);
+    return [
+      ...(channel.points || []).map((point) => ({ at: point.at, series: name, min: "", mean: point.mean_w, max: point.high_w, window: `${data.minutes} min` })),
+      ...(channel.rollups || []).map((point) => ({ at: point.at, series: name, min: "", mean: point.mean_w, max: point.high_w, window: `${point.hours || data.hours} h` })),
+    ];
+  });
+  const sensorRows = (data.sensors || []).flatMap((sensor) => {
+    const name = sensor.name || `${sensor.component} ${Number(sensor.id)}`;
+    const show = (value) => sensor.metric === "temperature_c" ? displayTemperature(value) : (value == null ? "" : `${value}%`);
+    return [
+      ...(sensor.points || []).map((point) => ({ at: point.at, series: name, min: show(point.min), mean: show(point.mean), max: show(point.max), window: `${data.minutes} min` })),
+      ...(sensor.rollups || []).map((point) => ({ at: point.at, series: name, min: show(point.min), mean: show(point.mean), max: show(point.max), window: `${point.hours || data.hours} h` })),
+    ];
+  });
   const page = [
-    ...(data.points || []).map((point) => ({ ...point, window: `${data.minutes} min` })),
-    ...(data.rollups || []).map((point) => ({ ...point, window: `${point.hours || data.hours} h` })),
+    ...(data.points || []).map((point) => ({ at: point.at, series: "All", min: "", mean: point.mean_w, max: point.high_w, window: `${data.minutes} min` })),
+    ...(data.rollups || []).map((point) => ({ at: point.at, series: "All", min: "", mean: point.mean_w, max: point.high_w, window: `${point.hours || data.hours} h` })),
+    ...channelRows,
+    ...sensorRows,
   ];
-  historyRows = (append ? historyRows.concat(page) : page).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  historyRows = (append ? historyRows.concat(page) : page).sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.series).localeCompare(String(b.series)));
   const body = document.getElementById("power-history-rows");
-  const html = historyRows.map((point) => `<tr><td>${escapeHtml(point.at)}</td><td>${escapeHtml(point.mean_w)}</td><td>${escapeHtml(point.high_w)}</td><td>${escapeHtml(point.window)}</td></tr>`).join("");
-  body.innerHTML = html || `<tr><td colspan="4">No samples in this range.</td></tr>`;
+  const html = historyRows.map((point) => `<tr><td>${escapeHtml(point.at)}</td><td>${escapeHtml(point.series || "All")}</td><td>${escapeHtml(point.min)}</td><td>${escapeHtml(point.mean)}</td><td>${escapeHtml(point.max)}</td><td>${escapeHtml(point.window)}</td></tr>`).join("");
+  body.innerHTML = html || `<tr><td colspan="6">No samples in this range.</td></tr>`;
   const log = body.closest(".log");
   if (!append && log) log.scrollTop = log.scrollHeight;
   const count = document.getElementById("power-history-count");
   if (count) {
-    const shownFine = Math.min(offset + (data.points || []).length, data.points_total);
-    const shownRoll = Math.min(offset + (data.rollups || []).length, data.rollups_total);
-    count.textContent = `${shownFine} of ${data.points_total} five-minute points · ${shownRoll} of ${data.rollups_total} longer windows`;
+    const sensorFine = (data.sensors || []).reduce((sum, sensor) => sum + (sensor.points || []).length, 0);
+    const sensorFineTotal = (data.sensors || []).reduce((sum, sensor) => sum + (sensor.points_total || 0), 0);
+    const sensorRoll = (data.sensors || []).reduce((sum, sensor) => sum + (sensor.rollups || []).length, 0);
+    const sensorRollTotal = (data.sensors || []).reduce((sum, sensor) => sum + (sensor.rollups_total || 0), 0);
+    const shownFine = Math.min(offset + (data.points || []).length + sensorFine, (data.points_total || 0) + sensorFineTotal);
+    const shownRoll = Math.min(offset + (data.rollups || []).length + sensorRoll, (data.rollups_total || 0) + sensorRollTotal);
+    count.textContent = `${shownFine} of ${(data.points_total || 0) + sensorFineTotal} five-minute points · ${shownRoll} of ${(data.rollups_total || 0) + sensorRollTotal} longer windows`;
   }
   dialog.dataset.offset = String(offset + 2000);
   const more = document.getElementById("power-history-more");
-  if (more) more.classList.toggle("hidden", !data.has_more);
+  const sensorMore = (data.sensors || []).some((sensor) => sensor.has_more);
+  if (more) more.classList.toggle("hidden", !(data.has_more || sensorMore));
 }
 
 window.loadOperateStatus = async function () {
@@ -721,6 +962,11 @@ window.loadOperateStatus = async function () {
   });
   document.querySelectorAll("[data-live-watts]").forEach((node) => {
     const key = node.dataset.liveWatts || "";
+    if (!key.startsWith("plug-") || jobs.has(key)) return;
+    jobs.set(key, { kind: "plug", id: key.slice(5), node: null });
+  });
+  document.querySelectorAll("[data-shelly-sensors]").forEach((node) => {
+    const key = node.dataset.shellySensors || "";
     if (!key.startsWith("plug-") || jobs.has(key)) return;
     jobs.set(key, { kind: "plug", id: key.slice(5), node: null });
   });
@@ -738,6 +984,7 @@ window.loadOperateStatus = async function () {
       } else if (job.kind === "plug") {
         label = data.on ? "On" : "Off";
         paintPlugWatts(job.id, data.power_w, data.power_w_at, false);
+        paintShelly(job.id, data);
       }
       if (job.node) {
         paintLive(job.node, label);
@@ -822,7 +1069,7 @@ function renderPower() {
     meta: `${item.kind} · ${item.host}`,
     body: tagChips(item.tags),
     more: `
-      <button type="button" class="ghost" data-cap="update_plug" data-fields="credential_profile_id,device_id,host,insecure_tls,kind,name,password,port,protocol,switch_id,tags,username" data-id="${item.id}">Edit</button>
+      <button type="button" class="ghost" data-cap="update_plug" data-fields="credential_profile_id,device_id,host,insecure_tls,kind,name,password,port,protocol,sensor_alerts,sensor_names,switch_id,tags,username" data-id="${item.id}">Edit</button>
       <button type="button" class="danger delete" data-cap="remove_plug" data-fields="" data-id="${item.id}">Delete</button>`,
   });
   const shellyPlugs = state.power.plugs.filter((item) => item.kind !== "kasa");
@@ -1268,6 +1515,7 @@ window.handlePowerCap = async function handlePowerCap(button) {
         throw error;
       }
       paintPlugWatts(id, data.power_w, data.power_w_at, false);
+      paintShelly(id, data);
       const pill = document.querySelector(`[data-live-status="plug-${id}"]`);
       if (pill) {
         paintLive(pill, data.on ? "On" : "Off");
@@ -1276,8 +1524,14 @@ window.handlePowerCap = async function handlePowerCap(button) {
       showBanner(data.on ? "Plug on" : "Plug off");
     } else if (cap === "plug_power") {
       const action = button.dataset.action;
-      if ((action === "off" || action === "cycle") && !window.confirm(`${action === "off" ? "Turn off" : "Cycle"} ${hardwareName("plug", id, "plug")}?`)) return true;
-      await api("POST", `/api/v1/plugs/${id}/power`, { action, confirm: action === "off" || action === "cycle" });
+      const channelName = button.dataset.component ? channelTitle({ component: button.dataset.component, id: button.dataset.channel }) : "";
+      const target = channelName ? `${hardwareName("plug", id, "plug")} ${channelName}` : hardwareName("plug", id, "plug");
+      if ((action === "off" || action === "cycle") && !window.confirm(`${action === "off" ? "Turn off" : "Cycle"} ${target}?`)) return true;
+      const body = { action, confirm: action === "off" || action === "cycle" };
+      if (button.dataset.channel !== undefined && button.dataset.channel !== "") body.channel = Number(button.dataset.channel);
+      if (button.dataset.component) body.component = button.dataset.component;
+      await api("POST", `/api/v1/plugs/${id}/power`, body);
+      if (window.pollStatus) window.pollStatus(true);
     } else if (cap === "ups_status") {
       const data = await api("GET", `/api/v1/ups/${id}/status`);
       showBanner(`${data.output_status}, load ${data.load_pct ?? "?"}%`);
@@ -1454,6 +1708,8 @@ window.CONTROL_HANDLERS = {
   device_status(el) { return onClick({ target: el }); },
   list_status(el) { return onClick({ target: el }); },
   list_actions() { return show("history"); },
+  list_alerts() { return window.pollAlerts(); },
+  list_alert_history() { return window.pollAlerts(); },
   get_settings() { return show("settings"); },
   update_settings() { return show("settings"); },
   get_access_token() { return show("settings"); },
@@ -1589,6 +1845,25 @@ document.getElementById("power-history").addEventListener("click", (event) => {
   const box = dialog.getBoundingClientRect();
   const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
   if (!inside) dialog.close();
+});
+
+document.addEventListener("change", (event) => {
+  const input = event.target;
+  const row = input && input.closest && input.closest(".shelly-channel");
+  if (!row || !input.dataset.field) return;
+  const button = row.querySelector("button[data-cap=plug_power]");
+  if (!button) return;
+  const body = { action: "set", confirm: false, channel: Number(button.dataset.channel), component: button.dataset.component };
+  if (input.dataset.field === "brightness") body.brightness = Number(input.value);
+  if (input.dataset.field === "white") body.white = Number(input.value);
+  if (input.dataset.field === "ct") body.ct = Number(input.value);
+  if (input.dataset.field === "rgb") {
+    const hex = input.value.replace("#", "");
+    body.rgb = [0, 2, 4].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
+  }
+  api("POST", `/api/v1/plugs/${button.dataset.id}/power`, body).then(() => {
+    if (window.pollStatus) window.pollStatus(true);
+  }).catch((error) => showBanner(error.message, true));
 });
 
 document.addEventListener("change", (event) => {

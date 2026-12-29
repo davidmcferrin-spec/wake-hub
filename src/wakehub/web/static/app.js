@@ -139,9 +139,10 @@ function powerBlock(device) {
   if (power.energy_wh != null) bits.push(`${power.energy_wh} Wh`);
   const readings = bits.length ? `<p class="meta">${escapeHtml(bits.join(" · "))}</p>` : "";
   const live = plugId == null ? "" : `${liveWatts(plugId, power.watts, power.recorded_at)}${historyButton(plugId)}`;
+  const sensors = plugId == null ? "" : `<div class="shelly-sensors" data-shelly-sensors="plug-${plugId}">${(power.sensors || []).map((sensor) => typeof shellySensorHtml === "function" ? shellySensorHtml(sensor) : "").join("")}</div>`;
   const detail = meterDetail(power);
-  if (!readings && !detail && !live) return "";
-  return `${live}${readings}${detail}`;
+  if (!readings && !detail && !live && !sensors) return "";
+  return `${live}${sensors}${readings}${detail}`;
 }
 
 function deviceLinks(device) {
@@ -207,6 +208,7 @@ async function pollStatus(force) {
     }
     if (state.page === "scan" && window.pollScan) await window.pollScan();
     if (state.page === "history" && window.pollHistory) await window.pollHistory();
+    if (window.pollAlerts) await window.pollAlerts();
   } catch (_error) {
     /* a status poll leaves the page where the operator left it */
   } finally {
@@ -1121,6 +1123,25 @@ function renderSettings() {
           <input id="power-rollup-hours" name="power_rollup_hours" type="number" min="1" max="24" value="${settings.power_rollup_hours || 3}">
         </div>
         <div>
+          <label for="temperature-unit">Temperature unit</label>
+          <select id="temperature-unit" name="temperature_unit">
+            <option value="F"${(settings.temperature_unit || "F") === "F" ? " selected" : ""}>Fahrenheit</option>
+            <option value="C"${settings.temperature_unit === "C" ? " selected" : ""}>Celsius</option>
+          </select>
+        </div>
+        <div>
+          <label for="alert-delay">Temperature alert delay (seconds)</label>
+          <input id="alert-delay" name="alert_delay_seconds" type="number" min="0" max="86400" value="${settings.alert_delay_seconds || 900}">
+        </div>
+        <div>
+          <label for="alert-stale">Stale sensor alert (seconds)</label>
+          <input id="alert-stale" name="alert_stale_seconds" type="number" min="60" max="86400" value="${settings.alert_stale_seconds || 1800}">
+        </div>
+        <div>
+          <label for="alert-webhook">Alert webhook URL</label>
+          <input id="alert-webhook" name="alert_webhook_url" value="${escapeHtml(settings.alert_webhook_url || "")}" placeholder="https://">
+        </div>
+        <div>
           <label for="scan-keep">Keep the last N scans (0 keeps all)</label>
           <input id="scan-keep" name="scan_keep" type="number" min="0" max="500" value="${settings.scan_keep || 0}">
         </div>
@@ -1131,7 +1152,9 @@ function renderSettings() {
       </div>
       <label class="check"><input type="checkbox" name="clear_ui_password"> Remove the sign-in password</label>
       <div class="row-actions">
-        <button type="submit" data-cap="update_settings" data-fields="clear_ui_password,cors_origins,default_wake_timeout,metrics_poll_seconds,metrics_retention_days,power_fine_days,power_fine_minutes,power_rollup_hours,scan_keep,scan_keep_days,session_days,ui_password">Save settings</button>
+        <button type="submit" data-cap="update_settings" data-fields="alert_delay_seconds,alert_stale_seconds,alert_webhook_url,clear_ui_password,cors_origins,default_wake_timeout,metrics_poll_seconds,metrics_retention_days,power_fine_days,power_fine_minutes,power_rollup_hours,scan_keep,scan_keep_days,session_days,temperature_unit,ui_password">Save settings</button>
+        <button type="button" class="sr-only" data-cap="list_alerts" data-fields="">Alerts</button>
+        <button type="button" class="sr-only" data-cap="list_alert_history" data-fields="limit">Alert history</button>
         <button type="button" class="ghost" data-cap="ui_logout" data-fields="">Sign out</button>
       </div>
     </form>`;
@@ -1778,6 +1801,10 @@ async function onSubmit(event) {
       power_fine_minutes: Number(data.power_fine_minutes || 5),
       power_fine_days: Number(data.power_fine_days || 90),
       power_rollup_hours: Number(data.power_rollup_hours || 3),
+      temperature_unit: data.temperature_unit || "F",
+      alert_delay_seconds: Number(data.alert_delay_seconds || 900),
+      alert_stale_seconds: Number(data.alert_stale_seconds || 1800),
+      alert_webhook_url: data.alert_webhook_url || "",
       session_days: Number(data.session_days || 30),
       scan_keep: Number(data.scan_keep || 0),
       scan_keep_days: Number(data.scan_keep_days || 0),

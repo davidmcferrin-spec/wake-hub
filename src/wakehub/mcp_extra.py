@@ -171,9 +171,9 @@ def register(server) -> None:
 
     @server.tool()
     @expose
-    def update_plug(plug_id: int, name: str | None = None, host: str | None = None, password: str | None = None, protocol: str | None = None, kind: str | None = None, port: int | None = None, username: str | None = None, insecure_tls: bool | None = None, switch_id: int | None = None, device_id: int | None = None, credential_profile_id: int | None = None, tags: list[str] | None = None) -> dict[str, Any]:
-        """Edit a plug."""
-        payload = {key: value for key, value in {"name": name, "host": host, "password": password, "protocol": protocol, "kind": kind, "port": port, "username": username, "insecure_tls": insecure_tls, "switch_id": switch_id, "device_id": device_id, "credential_profile_id": credential_profile_id, "tags": tags}.items() if value is not None}
+    def update_plug(plug_id: int, name: str | None = None, host: str | None = None, password: str | None = None, protocol: str | None = None, kind: str | None = None, port: int | None = None, username: str | None = None, insecure_tls: bool | None = None, switch_id: int | None = None, device_id: int | None = None, credential_profile_id: int | None = None, tags: list[str] | None = None, sensor_names: dict[str, str] | None = None, sensor_alerts: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Edit a plug. sensor_names maps a sensor key such as temperature:100 to a friendly name. sensor_alerts maps that key to role, high_c, optional low_c, and delay_seconds."""
+        payload = {key: value for key, value in {"name": name, "host": host, "password": password, "protocol": protocol, "kind": kind, "port": port, "username": username, "insecure_tls": insecure_tls, "switch_id": switch_id, "device_id": device_id, "credential_profile_id": credential_profile_id, "tags": tags, "sensor_names": sensor_names, "sensor_alerts": sensor_alerts}.items() if value is not None}
         return ends.update_plug(get_hub(), plug_id, payload)
 
     @server.tool()
@@ -186,13 +186,13 @@ def register(server) -> None:
     @server.tool()
     @expose
     def plug_status(plug_id: int) -> dict[str, Any]:
-        """Read a plug's on/off state and any power, voltage or energy the model reports. power_w is the current reading when the plug reports one, and power_w_at is its UTC time. A Shelly also returns the firmware version when the plug reported one."""
+        """Read a plug's on/off state and any power, voltage or energy the model reports. power_w is the current reading when the plug reports one, and power_w_at is its UTC time. A Shelly also returns the firmware version when the plug reported one. A Pill reports each temperature and humidity sensor, with a friendly name, Celsius value, display unit, last-reading time, and stale when the probe stopped reporting."""
         return actions.plug_status(get_hub(), plug_id)
 
     @server.tool()
     @expose
     def plug_power_log(plug_id: int, since: str | None = None, until: str | None = None, limit: int = 2000, offset: int = 0, newest: bool = False) -> dict[str, Any]:
-        """Read plug power history. Stamps are UTC. since is inclusive and until is exclusive. limit pages each series, up to 30000 rows. newest=true returns the newest page of that window in chronological order; offset then walks older and has_more means older rows remain. With no since or until, the newest page is returned either way. A bounded query without newest starts at the oldest row. points_total and rollups_total count the window."""
+        """Read plug power history. Stamps are UTC. since is inclusive and until is exclusive. limit pages each series, up to 30000 rows. newest=true returns the newest page of that window in chronological order; offset then walks older and has_more means older rows remain. With no since or until, the newest page is returned either way. A bounded query without newest starts at the oldest row. points_total and rollups_total count the window. points and rollups are the summed plug watts. channels, when present, lists each Shelly channel's own series. sensors, when present, lists each Pill temperature or humidity series in Celsius or percent, with 5-minute and 3-hour min, mean and max."""
         from wakehub.endpoints import _row
         from wakehub.metrics import power_log
 
@@ -201,9 +201,9 @@ def register(server) -> None:
 
     @server.tool()
     @expose
-    def plug_power(plug_id: int, action: str, confirm: bool = False, cycle_seconds: float = 5) -> dict[str, Any]:
-        """Switch a plug. action is on, off, toggle or cycle. off, cycle, and a toggle that would turn the plug off require confirm=true."""
-        return actions.plug_power(get_hub(), plug_id, action, confirm=confirm, source="mcp", cycle_seconds=cycle_seconds)
+    def plug_power(plug_id: int, action: str, confirm: bool = False, cycle_seconds: float = 5, channel: Any = None, component: Any = None, brightness: Any = None, rgb: Any = None, white: Any = None, ct: Any = None) -> dict[str, Any]:
+        """Switch a plug or a Shelly light channel. action is on, off, toggle, cycle, or set. channel and component select one output. brightness is 0-100. rgb is [red, green, blue] from 0 to 255. white is 0-255. ct is color temperature in Kelvin. off, cycle, and a toggle that would turn the output off require confirm=true."""
+        return actions.plug_power(get_hub(), plug_id, action, confirm=confirm, source="mcp", cycle_seconds=cycle_seconds, channel=channel, component=component, brightness=brightness, rgb=rgb, white=white, ct=ct)
 
     @server.tool()
     @expose
@@ -513,6 +513,22 @@ def register(server) -> None:
 
         remove_profile(get_hub(), profile_id, force=force)
         return {"removed": profile_id}
+
+    @server.tool()
+    @expose
+    def list_alerts() -> list[dict[str, Any]]:
+        """List active Pill temperature and stale-sensor alerts."""
+        from wakehub.alerts import list_alerts as read_alerts
+
+        return read_alerts(get_hub(), active=True)
+
+    @server.tool()
+    @expose
+    def list_alert_history(limit: int = 200) -> list[dict[str, Any]]:
+        """List Pill alert history, including cleared alerts."""
+        from wakehub.alerts import list_alerts as read_alerts
+
+        return read_alerts(get_hub(), active=False, limit=limit)
 
     @server.tool()
     @expose

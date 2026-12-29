@@ -68,6 +68,7 @@ async def _load(client: WakeHubClient, kinds: set[str]) -> dict[str, Any]:
         "samsung_state": {},
         "tags": [],
         "salvos": [],
+        "alerts": [],
     }
     if "device" in kinds:
         data["devices"] = await client.get("/api/v1/devices") or []
@@ -99,6 +100,7 @@ async def _load(client: WakeHubClient, kinds: set[str]) -> dict[str, Any]:
     if "plug" in kinds:
         data["plugs"] = await client.get("/api/v1/plugs") or []
         data["plug_state"] = await _each(client, data["plugs"], "/api/v1/plugs/{id}/status")
+        data["alerts"] = await client.get("/api/v1/alerts") or []
     if "ups" in kinds:
         data["ups"] = await client.get("/api/v1/ups") or []
         data["ups_state"] = await _each(client, data["ups"], "/api/v1/ups/{id}/status")

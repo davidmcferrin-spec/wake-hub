@@ -115,7 +115,20 @@ def _plug(hub: Hub, payload: dict[str, Any]) -> dict[str, Any]:
     plug_kind = str(payload.get("plug_kind") or "shelly")
     if plug_kind == "shelly":
         client = ShellyClient(host, username, password, port=int(payload.get("port") or 80), insecure_tls=bool(payload.get("insecure_tls")))
+        try:
+            identity = client.identify()
+        except Exception:
+            identity = {}
         status = client.status()
+        label = identity.get("label") or identity.get("model") or "Shelly"
+        profile = identity.get("profile") or ""
+        state = "on" if status.get("on") else "off"
+        if identity.get("pill") and not status.get("controllable"):
+            return {"ok": True, "kind": "plug", "sent": False, "message": f"{label} answered. This mode has no switch output.", "model": identity.get("model") or "", "profile": profile, "generation": identity.get("generation")}
+        detail = f"{label} answered and is {state}."
+        if profile:
+            detail = f"{label} ({profile}) answered and is {state}."
+        return {"ok": True, "kind": "plug", "sent": False, "message": detail, "model": identity.get("model") or "", "profile": profile, "generation": identity.get("generation")}
     elif plug_kind == "kasa":
         client = KasaClient(host, username, password, protocol=str(payload.get("protocol") or "auto"), port=int(payload.get("port") or 9999))
         status = client.status()
