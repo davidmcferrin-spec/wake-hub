@@ -67,6 +67,7 @@ from wakehub.power import (
     roku_search,
     roku_status,
     roku_text,
+    roku_tune,
     android_tv_apps,
     android_tv_device_info,
     android_tv_key,
@@ -340,6 +341,10 @@ class RokuTextIn(BaseModel):
     @classmethod
     def delay_not_bool(cls, value: object) -> object:
         return _reject_bool_delay(value)
+
+
+class RokuTuneIn(BaseModel):
+    channel: str
 
 
 class RokuLaunchIn(BaseModel):
@@ -854,6 +859,10 @@ def control_router() -> APIRouter:
     @router.get("/rokus/{roku_id}/media", tags=["roku"])
     def roku_media_route(roku_id: int) -> dict[str, Any]:
         return roku_media(get_hub(), roku_id)
+
+    @router.post("/rokus/{roku_id}/tune", tags=["roku"])
+    def roku_tune_route(roku_id: int, body: RokuTuneIn, request: Request) -> dict[str, Any]:
+        return roku_tune(get_hub(), roku_id, body.channel, source=request_source(request))
 
     @router.get("/rokus/{roku_id}/channels", tags=["roku"])
     def roku_channels_route(roku_id: int) -> dict[str, Any]:

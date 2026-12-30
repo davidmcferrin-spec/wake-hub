@@ -638,6 +638,19 @@ def roku_media(hub: Hub, roku_id: int) -> dict[str, Any]:
     return _roku_read(hub, roku_id, lambda client: client.media_player())
 
 
+def roku_tune(hub: Hub, roku_id: int, channel: str, *, source: str) -> dict[str, Any]:
+    row, client = roku_client(hub, roku_id)
+    try:
+        tuned = client.tune(channel)
+    except Exception as exc:
+        record_action(hub, source=source, action="roku_tune", ok=False, detail=str(exc), target_kind="roku", target_id=roku_id, target_name=row["name"])
+        client.close()
+        raise
+    client.close()
+    record_action(hub, source=source, action="roku_tune", ok=True, detail=tuned, target_kind="roku", target_id=roku_id, target_name=row["name"])
+    return {"roku_id": roku_id, "ok": True, "channel": tuned}
+
+
 def roku_channels(hub: Hub, roku_id: int) -> dict[str, Any]:
     return _roku_read(hub, roku_id, lambda client: client.tv_channels())
 

@@ -111,6 +111,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability("roku_icon", "Read a Roku app icon", "GET", "/api/v1/rokus/{roku_id}/icon", "roku_icon"),
     Capability("roku_media", "Read Roku media-player state", "GET", "/api/v1/rokus/{roku_id}/media", "roku_media"),
     Capability("roku_channels", "Read Roku TV tuner channels", "GET", "/api/v1/rokus/{roku_id}/channels", "roku_channels"),
+    Capability("roku_tune", "Tune a Roku TV to a channel", "POST", "/api/v1/rokus/{roku_id}/tune", "roku_tune"),
     Capability("roku_device_info", "Read expanded Roku device-info", "GET", "/api/v1/rokus/{roku_id}/device-info", "roku_device_info"),
     Capability("list_samsung", "List Samsung TVs", "GET", "/api/v1/samsung", "list_samsung"),
     Capability("add_samsung", "Add a Samsung TV", "POST", "/api/v1/samsung", "add_samsung"),

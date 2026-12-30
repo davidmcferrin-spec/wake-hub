@@ -11,6 +11,8 @@ from wakehub.clients.roku import (
     parse_tv_channels,
     require_app_id,
     require_key,
+    require_tune_channel,
+    tune_query,
 )
 from wakehub.errors import UpstreamError, WakeHubError
 
@@ -49,6 +51,15 @@ DEVICE_INFO = """
 """
 
 LIMITED_INFO = DEVICE_INFO.replace("<ecp-setting-mode>enabled</ecp-setting-mode>", "<ecp-setting-mode>Limited</ecp-setting-mode>")
+
+TV_INFO = DEVICE_INFO.replace("<is-tv>false</is-tv>", "<is-tv>true</is-tv>").replace("Roku Ultra", "Roku TV")
+
+TUNER_APPS = """
+<apps>
+  <app id="tvinput.dtv" type="tvin" version="1.0.0">Antenna TV</app>
+  <app id="12" type="appl" version="5.0.1">Cinema</app>
+</apps>
+"""
 
 APPS = """
 <apps>
@@ -134,6 +145,68 @@ def test_recorded_xml_fixtures_parse():
     assert channels[0]["number"] == "5.1"
     active = parse_tv_active_channel(ACTIVE_CHANNEL)
     assert active["program_title"] == "Evening Report"
+
+
+def test_tune_channel_validation_and_query_encoding():
+    assert require_tune_channel("5.1") == "5.1"
+    assert require_tune_channel("12") == "12"
+    query = tune_query("5.1")
+    assert query == "ch=5.1&chan=5.1&lcn=5.1"
+    for bad in ("", "5.", ".1", "5.123", "12345", "5.1a", "ch=5.1", "5 1", True, None):
+        with pytest.raises(WakeHubError):
+            require_tune_channel(bad)
+
+
+def test_tune_posts_encoded_tuner_launch_only_on_a_tv(monkeypatch):
+    monkeypatch.undo()
+    sent = []
+
+    def handler(request):
+        sent.append((request.method, request.url.path, request.url.query.decode() if isinstance(request.url.query, bytes) else str(request.url.query)))
+        path = request.url.path
+        if path == "/query/device-info":
+            info = TV_INFO if request.url.host else DEVICE_INFO
+            return httpx.Response(200, text=info)
+        if path == "/query/apps":
+            return httpx.Response(200, text=APPS)
+        return httpx.Response(200, text="")
+
+    tv = _client(handler)
+    assert tv.tune("5.1") == "5.1"
+    launch = next(item for item in sent if item[1] == "/launch/tvinput.dtv")
+    assert launch[0] == "POST"
+    assert launch[2] == "ch=5.1&chan=5.1&lcn=5.1"
+
+    sent.clear()
+
+    def player(request):
+        sent.append(request.url.path)
+        if request.url.path == "/query/device-info":
+            return httpx.Response(200, text=DEVICE_INFO)
+        if request.url.path == "/query/apps":
+            return httpx.Response(200, text=APPS)
+        return httpx.Response(200, text="")
+
+    stick = _client(player)
+    with pytest.raises(WakeHubError, match="This device cannot tune channels"):
+        stick.tune("5.1")
+    assert "/launch/tvinput.dtv" not in sent
+
+    def tuner_app(request):
+        if request.url.path == "/query/device-info":
+            return httpx.Response(200, text=DEVICE_INFO)
+        if request.url.path == "/query/apps":
+            return httpx.Response(200, text=TUNER_APPS)
+        if request.url.path == "/launch/tvinput.dtv":
+            query = request.url.query
+            sent.append(query.decode() if isinstance(query, bytes) else str(query))
+            return httpx.Response(200, text="")
+        return httpx.Response(200, text="")
+
+    sent.clear()
+    listed = _client(tuner_app)
+    assert listed.tune("8") == "8"
+    assert sent == ["ch=8&chan=8&lcn=8"]
 
 
 def test_keys_text_launch_and_queries_use_documented_paths(monkeypatch):
@@ -473,6 +546,7 @@ def test_roku_rest_and_mcp_cover_the_new_actions(client, hub, monkeypatch):
         "roku_icon",
         "roku_media",
         "roku_channels",
+        "roku_tune",
         "roku_device_info",
     ):
         assert name in tools

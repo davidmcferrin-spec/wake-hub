@@ -66,6 +66,9 @@ _APP_ID = re.compile(r"^(?:dev|[0-9]{1,16})$")
 _CONTENT_ID = re.compile(r"^[A-Za-z0-9._:~-]{1,255}$")
 _PARAM_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,63}$")
 _CHANNEL = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
+_TUNE_CHANNEL = re.compile(r"^[0-9]{1,4}(\.[0-9]{1,2})?$")
+TUNER_APP = "tvinput.dtv"
+CANNOT_TUNE = "This device cannot tune channels"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _MOBILE = "Roku refused the command. Enable Control by mobile apps on the TV."
 _LIMITED = "Roku is in Limited mode. Set Control by mobile apps to Enabled."
@@ -290,6 +293,19 @@ def discover_ecp(timeout: float = 0.8) -> list[dict[str, str | int]]:
     return found
 
 
+def require_tune_channel(value: object) -> str:
+    text = str(value or "").strip()
+    if not _TUNE_CHANNEL.fullmatch(text):
+        raise WakeHubError("Roku channel must be 1 to 4 digits, with an optional minor of 1 or 2 digits")
+    return text
+
+
+def tune_query(channel: str) -> str:
+    checked = require_tune_channel(channel)
+    # Archived ECP docs name ch. Later sets also read chan and lcn, so all three are sent.
+    return urlencode({"ch": checked, "chan": checked, "lcn": checked})
+
+
 def require_app_id(value: object) -> str:
     text = str(value or "").strip()
     if not _APP_ID.fullmatch(text):
@@ -437,6 +453,23 @@ class RokuClient:
                     raise WakeHubError("Roku text entry ran out of time")
                 time.sleep(min(delay / 1000, remaining))
         return cleaned
+
+    def tuner_available(self) -> bool:
+        info = self.device_info()
+        if info.get("is_tv"):
+            return True
+        try:
+            apps = self.apps()
+        except UpstreamError:
+            return False
+        return any(item.get("id") == TUNER_APP for item in apps)
+
+    def tune(self, channel: str) -> str:
+        checked = require_tune_channel(channel)
+        if not self.tuner_available():
+            raise WakeHubError(CANNOT_TUNE)
+        self._request("POST", f"/launch/{TUNER_APP}?{tune_query(checked)}")
+        return checked
 
     def launch(self, app_id: str, *, content_id: str | None = None, media_type: str | None = None) -> None:
         path = f"/launch/{require_app_id(app_id)}"

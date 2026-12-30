@@ -1709,7 +1709,7 @@ document.body.addEventListener("submit", async (event) => {
     if (dialog && dialog.open) dialog.close();
     return;
   }
-  if (form && ["roku-text-form", "roku-search-form", "roku-install-form", "roku-input-form", "roku-launch-form", "roku-icon-form"].includes(form.id)) {
+  if (form && ["roku-text-form", "roku-search-form", "roku-install-form", "roku-input-form", "roku-launch-form", "roku-icon-form", "roku-tune-form"].includes(form.id)) {
     event.preventDefault();
     const dialog = document.getElementById("roku-remote");
     const id = dialog ? Number(dialog.dataset.rokuId) : 0;
@@ -1735,6 +1735,11 @@ document.body.addEventListener("submit", async (event) => {
         });
         await api("POST", `/api/v1/rokus/${id}/input`, { params });
         showBanner("Input sent");
+      } else if (form.id === "roku-tune-form") {
+        const channel = (form.elements.channel && form.elements.channel.value) || "";
+        await api("POST", `/api/v1/rokus/${id}/tune`, { channel });
+        showBanner(`Tuned to ${channel}`);
+        await window.pollRokuRemote();
       } else if (form.id === "roku-launch-form") {
         const body = { app_id: (form.elements.app_id && form.elements.app_id.value) || "" };
         if (form.elements.content_id && form.elements.content_id.value.trim()) body.content_id = form.elements.content_id.value.trim();
@@ -1904,6 +1909,7 @@ window.CONTROL_HANDLERS = {
   roku_icon(el) { return window.handleRokuRemote(el); },
   roku_media(el) { return window.handleRokuRemote(el); },
   roku_channels(el) { return window.handleRokuRemote(el); },
+  roku_tune(el) { return window.handleRokuRemote(el); },
   roku_device_info(el) { return window.handleRokuRemote(el); },
   list_samsung() { return show("power"); },
   add_samsung() { return show("power"); },
