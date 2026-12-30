@@ -601,6 +601,7 @@ window.hardwareControls = function (kind, item, full) {
         <button type="button" class="danger" data-cap="roku_power" data-fields="action,confirm" data-id="${id}" data-action="off">Off</button>
         <button type="button" class="ghost" data-cap="roku_power" data-fields="action,confirm" data-id="${id}" data-action="toggle">Toggle</button>
         <button type="button" class="ghost" data-cap="roku_status" data-fields="" data-id="${id}">Status</button>
+        <button type="button" class="ghost" data-cap="roku_apps" data-fields="" data-id="${id}" data-roku-remote="1">Remote</button>
       </div>`;
   }
   if (kind === "samsung") {
@@ -1651,6 +1652,58 @@ document.body.addEventListener("submit", async (event) => {
     return;
   }
   const form = event.target;
+  if (form && form.id === "roku-remote-form") {
+    const dialog = document.getElementById("roku-remote");
+    if (dialog && dialog.open) dialog.close();
+    return;
+  }
+  if (form && ["roku-text-form", "roku-search-form", "roku-install-form", "roku-input-form", "roku-launch-form", "roku-icon-form"].includes(form.id)) {
+    event.preventDefault();
+    const dialog = document.getElementById("roku-remote");
+    const id = dialog ? Number(dialog.dataset.rokuId) : 0;
+    try {
+      if (form.id === "roku-text-form") {
+        const text = (form.elements.text && form.elements.text.value) || "";
+        await api("POST", `/api/v1/rokus/${id}/text`, { text, delay_ms: 40 });
+        showBanner("Text sent");
+      } else if (form.id === "roku-search-form") {
+        const keyword = (form.elements.keyword && form.elements.keyword.value) || "";
+        await api("POST", `/api/v1/rokus/${id}/search`, { keyword });
+        showBanner("Search opened");
+      } else if (form.id === "roku-install-form") {
+        const appId = (form.elements.app_id && form.elements.app_id.value) || "";
+        await api("POST", `/api/v1/rokus/${id}/install`, { app_id: appId });
+        showBanner("Install opened");
+      } else if (form.id === "roku-input-form") {
+        const names = [...form.querySelectorAll("[name=input_name]")].map((node) => node.value.trim());
+        const values = [...form.querySelectorAll("[name=input_value]")].map((node) => node.value);
+        const params = {};
+        names.forEach((name, index) => {
+          if (name) params[name] = values[index] || "";
+        });
+        await api("POST", `/api/v1/rokus/${id}/input`, { params });
+        showBanner("Input sent");
+      } else if (form.id === "roku-launch-form") {
+        const body = { app_id: (form.elements.app_id && form.elements.app_id.value) || "" };
+        if (form.elements.content_id && form.elements.content_id.value.trim()) body.content_id = form.elements.content_id.value.trim();
+        if (form.elements.media_type && form.elements.media_type.value.trim()) body.media_type = form.elements.media_type.value.trim();
+        await api("POST", `/api/v1/rokus/${id}/launch`, body);
+        showBanner("App launched");
+        await window.pollRokuRemote();
+      } else {
+        const appId = (form.elements.app_id && form.elements.app_id.value) || "";
+        const icon = await api("GET", `/api/v1/rokus/${id}/icon?app_id=${encodeURIComponent(appId)}`);
+        const preview = document.getElementById("roku-icon-preview");
+        if (preview) {
+          preview.classList.remove("hidden");
+          preview.innerHTML = `<img alt="" src="data:${icon.content_type};base64,${icon.data_base64}">`;
+        }
+      }
+    } catch (error) {
+      showBanner(error.message, true, error.existing);
+    }
+    return;
+  }
   if (!form || !["pdu-form", "amt-form", "jet-form", "plug-form", "ups-form", "roku-form", "samsung-form", "scan-form", "profile-form"].includes(form.id)) return;
   const data = Object.fromEntries(new FormData(form).entries());
   try {
@@ -1763,6 +1816,18 @@ window.CONTROL_HANDLERS = {
   remove_roku(el) { return window.handlePowerCap(el); },
   roku_status(el) { return window.handlePowerCap(el); },
   roku_power(el) { return window.handlePowerCap(el); },
+  roku_key(el) { return window.handleRokuRemote(el); },
+  roku_text(el) { return window.handleRokuRemote(el); },
+  roku_launch(el) { return window.handleRokuRemote(el); },
+  roku_install(el) { return window.handleRokuRemote(el); },
+  roku_input(el) { return window.handleRokuRemote(el); },
+  roku_search(el) { return window.handleRokuRemote(el); },
+  roku_apps(el) { return window.handleRokuRemote(el); },
+  roku_active_app(el) { return window.handleRokuRemote(el); },
+  roku_icon(el) { return window.handleRokuRemote(el); },
+  roku_media(el) { return window.handleRokuRemote(el); },
+  roku_channels(el) { return window.handleRokuRemote(el); },
+  roku_device_info(el) { return window.handleRokuRemote(el); },
   list_samsung() { return show("power"); },
   add_samsung() { return show("power"); },
   update_samsung(el) { return window.handlePowerCap(el); },
@@ -1878,3 +1943,228 @@ document.addEventListener("change", (event) => {
     loadPowerHistory(Number(dialog.dataset.plugId), false).catch((error) => showBanner(error.message, true));
   }
 });
+
+function rokuRemoteId() {
+  const dialog = document.getElementById("roku-remote");
+  return dialog ? Number(dialog.dataset.rokuId || 0) : 0;
+}
+
+function paintRokuNow(active, media) {
+  const node = document.getElementById("roku-now");
+  if (!node) return;
+  const app = active && active.app ? (active.app.name || "Home") : "Home";
+  const state = media && media.state ? media.state : "";
+  const position = media && media.position ? media.position : "";
+  const duration = media && media.duration ? media.duration : "";
+  const time = position && duration ? ` · ${position} / ${duration}` : "";
+  node.textContent = state ? `${app} · ${state}${time}` : app;
+}
+
+async function fillRokuApps(id) {
+  const box = document.getElementById("roku-apps");
+  if (!box) return;
+  const data = await api("GET", `/api/v1/rokus/${id}/apps`);
+  const apps = data.apps || [];
+  const signature = apps.map((item) => `${item.id}:${item.name || ""}`).join(",");
+  if (box.dataset.signature === signature && box.childElementCount) return;
+  box.dataset.signature = signature;
+  box.innerHTML = apps.map((item) => `
+    <button type="button" class="roku-app" data-cap="roku_launch" data-fields="app_id,content_id,media_type" data-id="${id}" data-app-id="${escapeHtml(item.id)}">
+      <span class="roku-fallback" aria-hidden="true">${escapeHtml((item.name || item.id).slice(0, 1))}</span>
+      <img alt="" hidden data-roku-icon="${escapeHtml(item.id)}">
+      <span>${escapeHtml(item.name || item.id)}</span>
+    </button>`).join("") || `<p class="sub">No apps were listed.</p>`;
+  apps.forEach((item) => {
+    api("GET", `/api/v1/rokus/${id}/icon?app_id=${encodeURIComponent(item.id)}`).then((icon) => {
+      const img = box.querySelector(`[data-roku-icon="${CSS.escape(item.id)}"]`);
+      if (!img || !icon || !icon.data_base64) return;
+      img.onload = () => {
+        img.hidden = false;
+        const fallback = img.parentElement && img.parentElement.querySelector(".roku-fallback");
+        if (fallback) fallback.hidden = true;
+      };
+      img.onerror = () => { img.hidden = true; };
+      img.src = `data:${icon.content_type};base64,${icon.data_base64}`;
+    }).catch(() => {});
+  });
+}
+
+window.openRokuRemote = async function (id) {
+  const dialog = document.getElementById("roku-remote");
+  if (!dialog) return;
+  dialog.dataset.rokuId = String(id);
+  const title = document.getElementById("roku-remote-title");
+  if (title) title.textContent = `${hardwareName("roku", id, "Roku")} remote`;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+  try {
+    await fillRokuApps(id);
+    await window.pollRokuRemote();
+  } catch (error) {
+    showBanner(error.message, true, error.existing);
+  }
+};
+
+window.pollRokuRemote = async function () {
+  const dialog = document.getElementById("roku-remote");
+  if (!dialog || !dialog.open) return;
+  const id = rokuRemoteId();
+  if (!id) return;
+  try {
+    const active = await api("GET", `/api/v1/rokus/${id}/active-app`);
+    let media = null;
+    try {
+      media = await api("GET", `/api/v1/rokus/${id}/media`);
+    } catch (_error) {
+      media = null;
+    }
+    paintRokuNow(active, media);
+  } catch (_error) {
+    /* a remote poll leaves the open drawer where the operator left it */
+  }
+};
+
+window.handleRokuRemote = async function (button) {
+  const cap = button.dataset.cap;
+  const dialog = document.getElementById("roku-remote");
+  const id = Number(button.dataset.id || (dialog && dialog.dataset.rokuId) || 0);
+  if (cap === "roku_apps" && button.dataset.rokuRemote === "1") {
+    await window.openRokuRemote(id);
+    return;
+  }
+  if (!id) {
+    showBanner("Open a Roku remote first.", true);
+    return;
+  }
+  if (cap === "roku_key") {
+    if (button.dataset.held === "1") {
+      delete button.dataset.held;
+      return;
+    }
+    const key = button.dataset.key;
+    await api("POST", `/api/v1/rokus/${id}/key`, { key, event: "press", delay_ms: 80, confirm: false });
+    showBanner(`Sent ${key}`);
+    await window.pollRokuRemote();
+    return;
+  }
+  if (cap === "roku_launch") {
+    const appId = button.dataset.appId;
+    await api("POST", `/api/v1/rokus/${id}/launch`, { app_id: appId });
+    showBanner("App launched");
+    await window.pollRokuRemote();
+    return;
+  }
+  if (cap === "roku_apps") {
+    await fillRokuApps(id);
+    return;
+  }
+  if (cap === "roku_channels") {
+    const data = await api("GET", `/api/v1/rokus/${id}/channels`);
+    const active = data.active && data.active.number ? ` · now ${data.active.number} ${data.active.name || ""}` : "";
+    showBanner(`${(data.channels || []).length} channels${active}`);
+    return;
+  }
+  if (cap === "roku_device_info") {
+    const data = await api("GET", `/api/v1/rokus/${id}/device-info`);
+    showBanner(`${data.name || "Roku"} ${data.model || ""} ${data.software_version || ""}`.trim());
+    return;
+  }
+  if (cap === "roku_active_app" || cap === "roku_media") {
+    await window.pollRokuRemote();
+    return;
+  }
+  if (cap === "roku_icon") {
+    const form = document.getElementById("roku-icon-form");
+    if (form) form.requestSubmit();
+    return;
+  }
+  if (cap === "roku_text" || cap === "roku_search" || cap === "roku_install" || cap === "roku_input" || cap === "roku_launch") {
+    return;
+  }
+};
+
+(function bindRokuHold() {
+  const dialog = document.getElementById("roku-remote");
+  if (!dialog) return;
+  let hold = null;
+  const sendHold = async (button, eventName) => {
+    const id = Number(dialog.dataset.rokuId || 0);
+    if (!id || !button.dataset.key) return;
+    await api("POST", `/api/v1/rokus/${id}/key`, { key: button.dataset.key, event: eventName, delay_ms: 80, confirm: false });
+  };
+  const releaseHold = async () => {
+    if (!hold || hold.releasing) return;
+    const current = hold;
+    current.releasing = true;
+    clearTimeout(current.timer);
+    if (!current.down) {
+      hold = null;
+      return;
+    }
+    current.button.dataset.held = "1";
+    current.button.blur();
+    current.button.disabled = false;
+    current.button.removeAttribute("aria-busy");
+    try {
+      if (current.downPromise) {
+        try {
+          await current.downPromise;
+        } catch (_error) {
+          /* keyup still runs so a failed keydown cannot leave the key stuck */
+        }
+      }
+      try {
+        await sendHold(current.button, "up");
+      } catch (_first) {
+        await sendHold(current.button, "up");
+      }
+      await window.pollRokuRemote();
+    } catch (error) {
+      showBanner(error.message, true, error.existing);
+    } finally {
+      if (hold === current) hold = null;
+    }
+  };
+  dialog.addEventListener("pointerdown", (event) => {
+    const button = event.target.closest("button[data-hold='1']");
+    if (!button) return;
+    if (hold) releaseHold();
+    try {
+      button.setPointerCapture(event.pointerId);
+    } catch (_error) {
+      /* capture is best-effort; release still listens on the window */
+    }
+    hold = {
+      button,
+      pointerId: event.pointerId,
+      down: false,
+      releasing: false,
+      downPromise: null,
+      timer: setTimeout(() => {
+        if (!hold || hold.button !== button || hold.releasing) return;
+        hold.down = true;
+        button.dataset.held = "1";
+        hold.downPromise = sendHold(button, "down");
+        hold.downPromise.catch((error) => showBanner(error.message, true, error.existing));
+      }, 350),
+    };
+  });
+  const onPointerRelease = (event) => {
+    if (!hold) return;
+    if (event && event.pointerId != null && hold.pointerId != null && event.pointerId !== hold.pointerId) return;
+    releaseHold();
+  };
+  dialog.addEventListener("pointerup", onPointerRelease);
+  dialog.addEventListener("pointercancel", onPointerRelease);
+  dialog.addEventListener("lostpointercapture", onPointerRelease);
+  dialog.addEventListener("pointerleave", (event) => {
+    const button = event.target.closest && event.target.closest("button[data-hold='1']");
+    if (button && hold && hold.button === button) releaseHold();
+  });
+  window.addEventListener("pointerup", onPointerRelease);
+  window.addEventListener("pointercancel", onPointerRelease);
+  window.addEventListener("blur", () => { releaseHold(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) releaseHold();
+  });
+})();

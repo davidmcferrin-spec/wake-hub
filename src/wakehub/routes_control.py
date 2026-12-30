@@ -3,7 +3,7 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from wakehub.api import require_bearer, request_source
 from wakehub.endpoints import (
@@ -49,8 +49,20 @@ from wakehub.power import (
     list_pdu_outlets,
     plug_power,
     plug_status,
+    roku_active_app,
+    roku_apps,
+    roku_channels,
+    roku_device_info,
+    roku_icon,
+    roku_input,
+    roku_install,
+    roku_key,
+    roku_launch,
+    roku_media,
     roku_power,
+    roku_search,
     roku_status,
+    roku_text,
     samsung_key,
     samsung_pair,
     samsung_power,
@@ -288,6 +300,56 @@ class RokuPowerIn(BaseModel):
     confirm: bool = False
 
 
+def _reject_bool_delay(value: object) -> object:
+    if isinstance(value, bool):
+        raise ValueError("delay_ms must be a number of milliseconds")
+    return value
+
+
+class RokuKeyIn(BaseModel):
+    key: str | None = None
+    keys: list[str] | None = None
+    event: str = "press"
+    delay_ms: int = 80
+    confirm: bool = False
+
+    @field_validator("delay_ms", mode="before")
+    @classmethod
+    def delay_not_bool(cls, value: object) -> object:
+        return _reject_bool_delay(value)
+
+
+class RokuTextIn(BaseModel):
+    text: str
+    delay_ms: int = 40
+
+    @field_validator("delay_ms", mode="before")
+    @classmethod
+    def delay_not_bool(cls, value: object) -> object:
+        return _reject_bool_delay(value)
+
+
+class RokuLaunchIn(BaseModel):
+    app_id: str
+    content_id: str | None = None
+    media_type: str | None = None
+
+
+class RokuInstallIn(BaseModel):
+    app_id: str
+
+
+class RokuInputIn(BaseModel):
+    params: dict[str, str]
+
+
+class RokuSearchIn(BaseModel):
+    keyword: str
+    type: str | None = None
+    title: str | None = None
+    season: str | None = None
+
+
 class SamsungIn(BaseModel):
     name: str
     host: str
@@ -326,6 +388,10 @@ class SalvoStepIn(BaseModel):
     action: str
     delay_seconds: float = 0
     method: str = "auto"
+    app_id: str | None = None
+    key: str | None = None
+    content_id: str | None = None
+    media_type: str | None = None
 
 
 class SalvoIn(BaseModel):
@@ -661,8 +727,80 @@ def control_router() -> APIRouter:
         return roku_status(get_hub(), roku_id)
 
     @router.post("/rokus/{roku_id}/power", tags=["roku"])
-    def roku_key(roku_id: int, body: RokuPowerIn, request: Request) -> dict[str, Any]:
+    def roku_power_route(roku_id: int, body: RokuPowerIn, request: Request) -> dict[str, Any]:
         return roku_power(get_hub(), roku_id, body.action, confirm=body.confirm, source=request_source(request))
+
+    @router.post("/rokus/{roku_id}/key", tags=["roku"])
+    def roku_key_route(roku_id: int, body: RokuKeyIn, request: Request) -> dict[str, Any]:
+        return roku_key(
+            get_hub(),
+            roku_id,
+            key=body.key,
+            keys=body.keys,
+            event=body.event,
+            delay_ms=body.delay_ms,
+            confirm=body.confirm,
+            source=request_source(request),
+        )
+
+    @router.post("/rokus/{roku_id}/text", tags=["roku"])
+    def roku_text_route(roku_id: int, body: RokuTextIn, request: Request) -> dict[str, Any]:
+        return roku_text(get_hub(), roku_id, body.text, delay_ms=body.delay_ms, source=request_source(request))
+
+    @router.post("/rokus/{roku_id}/launch", tags=["roku"])
+    def roku_launch_route(roku_id: int, body: RokuLaunchIn, request: Request) -> dict[str, Any]:
+        return roku_launch(
+            get_hub(),
+            roku_id,
+            body.app_id,
+            content_id=body.content_id,
+            media_type=body.media_type,
+            source=request_source(request),
+        )
+
+    @router.post("/rokus/{roku_id}/install", tags=["roku"])
+    def roku_install_route(roku_id: int, body: RokuInstallIn, request: Request) -> dict[str, Any]:
+        return roku_install(get_hub(), roku_id, body.app_id, source=request_source(request))
+
+    @router.post("/rokus/{roku_id}/input", tags=["roku"])
+    def roku_input_route(roku_id: int, body: RokuInputIn, request: Request) -> dict[str, Any]:
+        return roku_input(get_hub(), roku_id, body.params, source=request_source(request))
+
+    @router.post("/rokus/{roku_id}/search", tags=["roku"])
+    def roku_search_route(roku_id: int, body: RokuSearchIn, request: Request) -> dict[str, Any]:
+        return roku_search(
+            get_hub(),
+            roku_id,
+            body.keyword,
+            search_type=body.type,
+            title=body.title,
+            season=body.season,
+            source=request_source(request),
+        )
+
+    @router.get("/rokus/{roku_id}/apps", tags=["roku"])
+    def roku_apps_route(roku_id: int) -> dict[str, Any]:
+        return roku_apps(get_hub(), roku_id)
+
+    @router.get("/rokus/{roku_id}/active-app", tags=["roku"])
+    def roku_active_app_route(roku_id: int) -> dict[str, Any]:
+        return roku_active_app(get_hub(), roku_id)
+
+    @router.get("/rokus/{roku_id}/icon", tags=["roku"])
+    def roku_icon_route(roku_id: int, app_id: str = Query(...)) -> dict[str, Any]:
+        return roku_icon(get_hub(), roku_id, app_id)
+
+    @router.get("/rokus/{roku_id}/media", tags=["roku"])
+    def roku_media_route(roku_id: int) -> dict[str, Any]:
+        return roku_media(get_hub(), roku_id)
+
+    @router.get("/rokus/{roku_id}/channels", tags=["roku"])
+    def roku_channels_route(roku_id: int) -> dict[str, Any]:
+        return roku_channels(get_hub(), roku_id)
+
+    @router.get("/rokus/{roku_id}/device-info", tags=["roku"])
+    def roku_device_info_route(roku_id: int) -> dict[str, Any]:
+        return roku_device_info(get_hub(), roku_id)
 
     @router.get("/samsung", tags=["samsung"])
     def samsung_tvs() -> list[dict[str, Any]]:

@@ -43,14 +43,14 @@ def _operation_fields(schema: dict, operation: dict) -> tuple[set[str], set[str]
 
 def _ui_controls(text: str) -> dict[str, set[str]]:
     found: dict[str, set[str]] = {}
-    pattern = re.compile(
-        r"data-cap=\"([a-z0-9_]+)\"[^>]*data-fields=\"([^\"]*)\"|data-fields=\"([^\"]*)\"[^>]*data-cap=\"([a-z0-9_]+)\"",
-    )
-    for match in pattern.finditer(text):
-        if match.group(1):
-            cap, fields = match.group(1), match.group(2)
-        else:
-            cap, fields = match.group(4), match.group(3)
+    for match in re.finditer(r"<[^>]*\bdata-cap=\"([a-z0-9_]+)\"[^>]*>", text):
+        tag = match.group(0)
+        # A hidden placeholder is not a control the operator can use.
+        if "sr-only" in tag or 'aria-hidden="true"' in tag:
+            continue
+        cap = match.group(1)
+        fields_match = re.search(r'\bdata-fields="([^"]*)"', tag)
+        fields = fields_match.group(1) if fields_match else ""
         found.setdefault(cap, set()).add(fields)
     return found
 

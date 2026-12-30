@@ -508,6 +508,131 @@ body:has(.more .menu:not(.hidden)) .banner {
   overflow-wrap: anywhere;
 }
 
+.roku-remote {
+  width: min(32rem, calc(100vw - 2rem));
+  max-height: min(90vh, 46rem);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  padding: 0 1rem 1rem;
+}
+
+.roku-remote::backdrop { background: rgba(30, 26, 22, 0.45); }
+
+.roku-remote .history-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--card);
+  padding: 1rem 0 0.6rem;
+}
+
+.roku-remote button {
+  height: var(--control);
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #fff;
+  padding: 0 0.9rem;
+}
+
+.roku-remote button.primary, .roku-remote button[type="submit"]:not(.ghost) {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+.roku-remote button.ghost {
+  background: #fff;
+  color: var(--ink);
+}
+
+.roku-pad, .roku-row, .roku-inputs {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.55rem 0;
+}
+
+.roku-pad { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.roku-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.roku-inputs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.roku-row button, .roku-pad button, .roku-inputs button { width: 100%; }
+
+.roku-type {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.6rem 0;
+}
+
+.roku-type label { margin: 0; }
+
+.roku-apps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.roku-remote button.roku-app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  height: auto;
+  min-height: 5.6rem;
+  padding: 0.45rem;
+  border-radius: 10px;
+  background: var(--paper);
+}
+
+.roku-app img {
+  width: 3.2rem;
+  height: 3.2rem;
+  object-fit: contain;
+}
+
+.roku-app img[hidden] { display: none; }
+
+.roku-app .roku-fallback {
+  width: 3.2rem;
+  height: 3.2rem;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #efe6d8;
+  font-weight: 650;
+}
+
+.roku-app .roku-fallback[hidden] { display: none; }
+
+.roku-type button[type="submit"] { width: auto; align-self: start; }
+
+.roku-input-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+}
+
+.roku-input-row label { margin: 0; }
+
+#roku-icon-preview img {
+  width: 3.2rem;
+  height: 3.2rem;
+  object-fit: contain;
+}
+
+.roku-app span {
+  font-size: 0.75rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 .tags { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 
 button.tag {

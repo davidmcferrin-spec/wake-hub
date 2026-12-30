@@ -205,6 +205,7 @@ async function pollStatus(force) {
       if (window.loadLivePdus) await window.loadLivePdus();
       if (window.loadOperateStatus) await window.loadOperateStatus();
       if (window.pollAmt) window.pollAmt();
+      if (window.pollRokuRemote) await window.pollRokuRemote();
     }
     if (state.page === "scan" && window.pollScan) await window.pollScan();
     if (state.page === "history" && window.pollHistory) await window.pollHistory();
@@ -618,7 +619,7 @@ function hardwareInventoryCard(entry) {
 }
 
 function blankSalvoStep() {
-  return { target_kind: "tag", target_id: "", tags: "", action: "off", delay_seconds: 0 };
+  return { target_kind: "tag", target_id: "", tags: "", action: "off", delay_seconds: 0, key: "", app_id: "" };
 }
 
 function salvoDraft() {
@@ -636,6 +637,8 @@ function captureSalvoDraft() {
     tags: row.querySelector(".salvo-tags") ? row.querySelector(".salvo-tags").value : "",
     action: row.querySelector(".salvo-action").value,
     delay_seconds: row.querySelector(".salvo-delay").value,
+    key: row.querySelector(".salvo-key") ? row.querySelector(".salvo-key").value : "",
+    app_id: row.querySelector(".salvo-app") ? row.querySelector(".salvo-app").value : "",
   }));
   const previous = state.salvoDraft;
   state.salvoDraft = {
@@ -657,6 +660,8 @@ function salvoPayload(draft) {
       tags: String(step.tags || "").split(/[\s,]+/).map((item) => item.trim()).filter(Boolean),
       action: step.action,
       delay_seconds: Number(step.delay_seconds || 0),
+      key: step.key || "",
+      app_id: step.app_id || "",
     })),
   };
   if (String(draft.slug || "").trim()) payload.slug = String(draft.slug).trim();
@@ -677,7 +682,12 @@ function salvoRecordOptions(kind, selected) {
 
 function salvoStepHtml(step) {
   const kind = step.target_kind || "tag";
-  const actions = ["wake", "on", "off", "cycle", "shutdown"].map((action) => `<option value="${action}" ${step.action === action ? "selected" : ""}>${action}</option>`).join("");
+  const actions = ["wake", "on", "off", "cycle", "shutdown", "launch", "key"].map((action) => `<option value="${action}" ${step.action === action ? "selected" : ""}>${action}</option>`).join("");
+  const extra = step.action === "launch"
+    ? `<input class="salvo-app" value="${escapeHtml(step.app_id || "")}" placeholder="App id" aria-label="Roku app id"><input class="salvo-key" type="hidden" value="">`
+    : step.action === "key"
+      ? `<input class="salvo-key" value="${escapeHtml(step.key || "")}" placeholder="Home" aria-label="Roku key"><input class="salvo-app" type="hidden" value="">`
+      : `<input class="salvo-key" type="hidden" value=""><input class="salvo-app" type="hidden" value="">`;
   const kinds = [["tag", "Tags"], ["device", "Computer"], ["plug", "Plug"], ["roku", "Roku"], ["outlet", "PDU outlet"]]
     .map(([value, label]) => `<option value="${value}" ${kind === value ? "selected" : ""}>${label}</option>`).join("");
   const target = kind === "tag"
@@ -687,6 +697,7 @@ function salvoStepHtml(step) {
     <select class="salvo-action" aria-label="Action">${actions}</select>
     <select class="salvo-target" aria-label="Target">${kinds}</select>
     ${target}
+    ${extra}
     <input class="salvo-delay" type="number" min="0" max="3600" value="${escapeHtml(step.delay_seconds ?? 0)}" aria-label="Delay seconds">
   </div>`;
 }
@@ -771,6 +782,13 @@ function wireSalvoForm() {
   document.querySelectorAll(".salvo-target").forEach((select) => {
     select.addEventListener("change", () => render());
   });
+  document.querySelectorAll(".salvo-action").forEach((select) => {
+    select.addEventListener("change", () => {
+      captureSalvoDraft();
+      state.salvoReplace = true;
+      render();
+    });
+  });
 }
 
 window.saveSalvo = async function (id) {
@@ -798,6 +816,8 @@ window.editSalvo = async function (el) {
       tags: (step.tags || []).map((tag) => `#${tag}`).join(" "),
       action: step.action,
       delay_seconds: step.delay_seconds,
+      key: step.key || "",
+      app_id: step.app_id || "",
     })),
   };
   state.salvoReplace = true;
@@ -934,7 +954,7 @@ function renderDevices() {
           <h3>Linked outlets</h3>
           ${deviceLinks(device) || `<p class="sub">No outlet is linked.</p>`}
           <div class="row-actions">
-            <button type="button" class="sr-only" data-cap="wake_device" data-fields="method,timeout" data-id="${device.id}">Send magic packet</button>
+            <button type="button" class="ghost" data-cap="wake_device" data-fields="method,timeout" data-id="${device.id}">Send magic packet</button>
             <button type="button" class="ghost" data-cap="device_status" data-fields="" data-id="${device.id}">Status</button>
             <button type="button" class="ghost" data-cap="device_metrics" data-fields="limit" data-id="${device.id}">Metrics</button>
             <button type="button" class="ghost" data-cap="set_device_enabled" data-fields="enabled" data-id="${device.id}" data-enabled="${device.enabled ? "0" : "1"}">${device.enabled ? "Disable" : "Enable"}</button>
@@ -1172,8 +1192,8 @@ function renderSettings() {
       <label class="check"><input type="checkbox" name="clear_ui_password"> Remove the sign-in password</label>
       <div class="row-actions">
         <button type="submit" data-cap="update_settings" data-fields="alert_delay_seconds,alert_stale_seconds,alert_webhook_url,clear_ui_password,cors_origins,default_wake_timeout,metrics_poll_seconds,metrics_retention_days,power_fine_days,power_fine_minutes,power_rollup_hours,scan_keep,scan_keep_days,session_days,temperature_unit,ui_password">Save settings</button>
-        <button type="button" class="sr-only" data-cap="list_alerts" data-fields="">Alerts</button>
-        <button type="button" class="sr-only" data-cap="list_alert_history" data-fields="limit">Alert history</button>
+        <button type="button" class="ghost" data-cap="list_alerts" data-fields="">Alerts</button>
+        <button type="button" class="ghost" data-cap="list_alert_history" data-fields="limit">Alert history</button>
         <button type="button" class="ghost" data-cap="ui_logout" data-fields="">Sign out</button>
       </div>
     </form>`;
@@ -1198,6 +1218,8 @@ function renderSalvos() {
           tags: (step.tags || []).map((tag) => `#${tag}`).join(" "),
           action: step.action,
           delay_seconds: step.delay_seconds,
+          key: step.key || "",
+          app_id: step.app_id || "",
         })),
       };
     }
