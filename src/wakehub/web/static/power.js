@@ -2446,6 +2446,7 @@ window.pollAndroidRemote = async function () {
     if (button && hold && hold.button === button) releaseHold();
   });
   window.addEventListener("pointerup", onPointerRelease);
+  window.addEventListener("pointercancel", onPointerRelease);
   window.addEventListener("blur", () => { releaseHold(); });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) releaseHold();

@@ -395,27 +395,64 @@ def _step(hub: Hub, item: object, index: int) -> dict[str, Any]:
         "delay_seconds": delay,
         "method": method,
     }
-    if action == "launch" and kind == "android_tv":
-        from wakehub.clients.android_tv import require_link
+    if action == "launch":
+        stored["app_id"] = _launch_target(kind, item.get("app_id") or item.get("app"))
+        if kind != "android_tv":
+            from wakehub.clients.roku import require_content_id, require_media_type
 
-        stored["app_id"] = require_link(item.get("app_id") or item.get("app"))
-    elif action == "launch":
-        from wakehub.clients.roku import require_app_id, require_content_id, require_media_type
-
-        stored["app_id"] = require_app_id(item.get("app_id"))
-        if item.get("content_id") not in (None, ""):
-            stored["content_id"] = require_content_id(item.get("content_id"))
-        if item.get("media_type") not in (None, ""):
-            stored["media_type"] = require_media_type(item.get("media_type"))
-    if action == "key" and kind == "android_tv":
-        from wakehub.clients.android_tv import require_key as require_android_key
-
-        stored["key"] = require_android_key(item.get("key"))
-    elif action == "key":
-        from wakehub.clients.roku import require_key
-
-        stored["key"] = require_key(item.get("key"))
+            if item.get("content_id") not in (None, ""):
+                stored["content_id"] = require_content_id(item.get("content_id"))
+            if item.get("media_type") not in (None, ""):
+                stored["media_type"] = require_media_type(item.get("media_type"))
+    if action == "key":
+        stored["key"] = _key_target(kind, item.get("key"))
     return stored
+
+
+def _launch_target(kind: str, value: object) -> str:
+    from wakehub.clients.android_tv import require_link
+    from wakehub.clients.roku import require_app_id
+
+    if kind == "android_tv":
+        return require_link(value)
+    if kind == "roku":
+        return require_app_id(value)
+    roku_ok = True
+    android_ok = True
+    try:
+        require_app_id(value)
+    except WakeHubError:
+        roku_ok = False
+    try:
+        require_link(value)
+    except WakeHubError:
+        android_ok = False
+    if not roku_ok and not android_ok:
+        raise WakeHubError("launch needs a Roku app id or an Android TV package name")
+    return str(value or "").strip()
+
+
+def _key_target(kind: str, value: object) -> str:
+    from wakehub.clients.android_tv import require_key as require_android_key
+    from wakehub.clients.roku import require_key
+
+    if kind == "android_tv":
+        return require_android_key(value)
+    if kind == "roku":
+        return require_key(value)
+    roku_ok = True
+    android_ok = True
+    try:
+        require_key(value)
+    except WakeHubError:
+        roku_ok = False
+    try:
+        require_android_key(value)
+    except WakeHubError:
+        android_ok = False
+    if not roku_ok and not android_ok:
+        raise WakeHubError("key needs a Roku key or an Android TV key")
+    return str(value or "").strip()
 
 
 def _unique_slug(hub: Hub, value: object, *, exclude_id: int | None = None, explicit: bool = False) -> str:

@@ -1312,7 +1312,7 @@ def remove_android_tv(hub: Hub, tv_id: int) -> None:
 
 
 def mark_android_remote_paired(hub: Hub, tv_id: int) -> None:
-    hub.write_log(
+    hub.write(
         "UPDATE android_tvs SET remote_paired = 1, updated_at = ? WHERE id = ?",
         (utcnow(), tv_id),
     )
@@ -1326,21 +1326,27 @@ def ensure_android_secrets(hub: Hub) -> dict[str, str]:
     public = hub.setting("android_adb_pub") or ""
     cert = _plain(hub, hub.setting("android_remote_cert"))
     key = _plain(hub, hub.setting("android_remote_key"))
+    created = False
     if not private or not public:
         private, public = _new_adb_key()
-        _store_setting(hub, "android_adb_key", encrypt(hub.cipher, private))
-        _store_setting(hub, "android_adb_pub", public)
+        created = True
     if not cert or not key:
         cert, key = _new_remote_cert()
+        created = True
+    if created:
+        _store_setting(hub, "android_adb_key", encrypt(hub.cipher, private))
+        _store_setting(hub, "android_adb_pub", public)
         _store_setting(hub, "android_remote_cert", encrypt(hub.cipher, cert))
         _store_setting(hub, "android_remote_key", encrypt(hub.cipher, key))
+        if not hub.setting("android_adb_key") or not hub.setting("android_remote_cert"):
+            raise WakeHubError("disk is full")
     secrets = {"adb_private": private, "adb_public": public, "remote_cert": cert, "remote_key": key}
     hub._android_secrets = secrets
     return secrets
 
 
 def _store_setting(hub: Hub, key: str, value: str) -> None:
-    hub.write_log(
+    hub.write(
         "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (key, value),
     )
@@ -1379,25 +1385,25 @@ def android_tv_session(hub: Hub, tv_id: int):
 
 
 def _materialize_remote_cert(hub: Hub, secrets: dict[str, str]) -> tuple[str, str]:
-    folder = hub.settings.data_dir / "androidtv"
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        certfile = folder / "remote.crt"
-        keyfile = folder / "remote.key"
-        certfile.write_text(secrets["remote_cert"], encoding="utf-8")
-        keyfile.write_text(secrets["remote_key"], encoding="utf-8")
-        certfile.chmod(0o600)
-        keyfile.chmod(0o600)
-        return str(certfile), str(keyfile)
-    except OSError:
-        import tempfile
+    folder = getattr(hub, "_android_cert_dir", None)
+    if folder is None:
+        folder = hub.settings.data_dir / "androidtv"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            import tempfile
 
-        folder = Path(tempfile.mkdtemp(prefix="wakehub-atv-"))
-        certfile = folder / "remote.crt"
-        keyfile = folder / "remote.key"
-        certfile.write_text(secrets["remote_cert"], encoding="utf-8")
-        keyfile.write_text(secrets["remote_key"], encoding="utf-8")
-        return str(certfile), str(keyfile)
+            folder = Path(tempfile.mkdtemp(prefix="wakehub-atv-"))
+        hub._android_cert_dir = folder
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    certfile = folder / "remote.crt"
+    keyfile = folder / "remote.key"
+    certfile.write_text(secrets["remote_cert"], encoding="utf-8")
+    keyfile.write_text(secrets["remote_key"], encoding="utf-8")
+    certfile.chmod(0o600)
+    keyfile.chmod(0o600)
+    return str(certfile), str(keyfile)
 
 
 def samsung_client(hub: Hub, samsung_id: int) -> tuple[Any, SamsungClient]:

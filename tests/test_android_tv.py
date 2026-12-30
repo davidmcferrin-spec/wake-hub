@@ -7,6 +7,7 @@ from wakehub.clients.android_tv import (
     require_key,
     require_package,
     text_command,
+    text_commands,
 )
 from wakehub.errors import ConfirmationRequired, UpstreamError, WakeHubError
 import pytest
@@ -95,6 +96,10 @@ def test_parsers_and_command_builders():
     assert key_command("Home") == "input keyevent KEYCODE_HOME"
     assert key_command("Select", "down") == "input keyevent --down KEYCODE_DPAD_CENTER"
     assert "hello%sworld" in text_command("hello world")
+    split = text_commands("50%sale")
+    assert len(split) == 2
+    assert "50%" in split[0]
+    assert "sale" in split[1]
     with pytest.raises(WakeHubError):
         require_key("KEYCODE_POWER")
     with pytest.raises(WakeHubError):
@@ -235,3 +240,130 @@ def test_salvo_can_launch_an_android_tv_app(client, monkeypatch):
     ran = client.post(f"/api/v1/salvos/{created.json()['slug']}/run", json={"confirm": True, "dry_run": False})
     assert ran.status_code == 200, ran.text
     assert seen == ["launch", "key"]
+
+
+def test_tag_salvo_accepts_android_package_and_sleep(client):
+    created = client.post(
+        "/api/v1/salvos",
+        json={
+            "name": "Tagged shield",
+            "steps": [
+                {"target_kind": "tag", "tags": ["#TV"], "action": "launch", "app_id": "com.netflix.ninja", "delay_seconds": 0},
+                {"target_kind": "tag", "tags": ["#TV"], "action": "key", "key": "Sleep", "delay_seconds": 0},
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+
+
+def test_text_budget_covers_the_remote_fallback(monkeypatch):
+    class SlowAdb(FakeAdb):
+        def shell(self, command):
+            import time
+
+            time.sleep(0.05)
+            raise UpstreamError("slow")
+
+    remote = FakeRemote()
+    session = AndroidTvSession("10.0.0.12", transport="auto", adb=SlowAdb(fail=None), remote=remote)
+    monkeypatch.setattr("wakehub.clients.android_tv.TEXT_BUDGET_S", 0.01)
+    with pytest.raises(UpstreamError, match="ran out of time"):
+        session.send_text("hello")
+    assert not hasattr(remote, "text")
+
+
+def test_remote_transport_uses_the_real_library_on_the_shared_loop(tmp_path, monkeypatch):
+    from androidtvremote2 import AndroidTVRemote
+    from androidtvremote2.certificate_generator import generate_selfsigned_cert
+
+    from wakehub.clients.android_remote import RemoteProtocolTransport
+
+    cert, key = generate_selfsigned_cert("wake-hub-test")
+    certfile = tmp_path / "remote.crt"
+    keyfile = tmp_path / "remote.key"
+    certfile.write_bytes(cert)
+    keyfile.write_bytes(key)
+    seen = {}
+
+    async def stub_connect(self):
+        seen["loop"] = self._loop
+        seen["host"] = self.host
+
+    monkeypatch.setattr(AndroidTVRemote, "async_connect", stub_connect)
+    transport = RemoteProtocolTransport("10.0.0.13", str(certfile), str(keyfile))
+    transport.connect()
+    assert seen["host"] == "10.0.0.13"
+    assert seen["loop"] is not None
+    assert seen["loop"].is_running()
+    transport.close()
+
+
+def test_remote_pair_keeps_one_client_between_start_and_finish(client, monkeypatch):
+    tv = client.post("/api/v1/android-tvs", json={"name": "Shield", "host": "10.9.7.9"}).json()
+    created = []
+
+    class Remote:
+        def __init__(self):
+            created.append(self)
+            self.started = False
+
+        def start_pairing(self):
+            self.started = True
+
+        def finish_pairing(self, code):
+            if not self.started:
+                raise UpstreamError("Called async_finish_pairing after disconnect")
+            self.code = code
+
+        def close(self):
+            return None
+
+    class Session:
+        def __init__(self):
+            self.remote = Remote()
+            self.adb = None
+
+        def start_remote_pair(self):
+            self.remote.start_pairing()
+
+        def close(self):
+            if self.remote is not None:
+                self.remote.close()
+
+    monkeypatch.setattr(
+        "wakehub.endpoints.android_tv_session",
+        lambda hub, tv_id: ({"name": "Shield", "id": tv_id}, Session()),
+    )
+    started = client.post(f"/api/v1/android-tvs/{tv['id']}/remote-pair", json={})
+    assert started.status_code == 200, started.text
+    finished = client.post(f"/api/v1/android-tvs/{tv['id']}/remote-pair", json={"code": "A1B2C3"})
+    assert finished.status_code == 200, finished.text
+    assert len(created) == 1
+    assert created[0].code == "A1B2C3"
+
+
+def test_secrets_are_not_cached_when_the_disk_is_full(hub, monkeypatch):
+    from wakehub.endpoints import ensure_android_secrets
+    from wakehub.errors import WakeHubError
+
+    def full(*_args, **_kwargs):
+        raise WakeHubError("disk is full")
+
+    monkeypatch.setattr(hub, "write", full)
+    with pytest.raises(WakeHubError, match="disk is full"):
+        ensure_android_secrets(hub)
+    assert getattr(hub, "_android_secrets", None) is None
+    assert hub.setting("android_adb_key") is None
+
+
+def test_remote_cert_files_stay_private_and_reuse_one_path(hub):
+    from wakehub.endpoints import _materialize_remote_cert, ensure_android_secrets
+
+    secrets = ensure_android_secrets(hub)
+    first = _materialize_remote_cert(hub, secrets)
+    second = _materialize_remote_cert(hub, secrets)
+    assert first == second
+    from pathlib import Path
+
+    assert Path(first[0]).stat().st_mode & 0o777 == 0o600
+    assert Path(first[1]).stat().st_mode & 0o777 == 0o600

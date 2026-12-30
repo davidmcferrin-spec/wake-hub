@@ -737,16 +737,55 @@ def samsung_power(hub: Hub, samsung_id: int, action: str, *, confirm: bool, sour
     return {"samsung_id": samsung_id, "action": action, "ok": True, "wol": sent_wol, "key": sent_key, **info}
 
 
+def _field(row: Any, name: str) -> Any:
+    try:
+        return row[name]
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
+def _android_cache(hub: Hub) -> dict[int, tuple[Any, Any]]:
+    cache = getattr(hub, "_android_sessions", None)
+    if cache is None:
+        cache = {}
+        hub._android_sessions = cache
+    return cache
+
+
+def _android_session(hub: Hub, tv_id: int):
+    from wakehub.endpoints import _row, android_tv_session
+
+    cache = _android_cache(hub)
+    row = _row(hub, "android_tv", tv_id)
+    cached = cache.get(tv_id)
+    if cached is not None:
+        old_row, old_session = cached
+        same = all(_field(old_row, name) == _field(row, name) for name in ("host", "adb_port", "transport"))
+        if same:
+            cache[tv_id] = (row, old_session)
+            return row, old_session
+        old_session.close()
+    row, session = android_tv_session(hub, tv_id)
+    cache[tv_id] = (row, session)
+    return row, session
+
+
+def _drop_android_session(hub: Hub, tv_id: int) -> None:
+    cached = _android_cache(hub).pop(tv_id, None)
+    if cached is not None:
+        cached[1].close()
+
+
 def _android_call(hub: Hub, tv_id: int, work):
     from wakehub.clients.android_tv import device_lock
-    from wakehub.endpoints import android_tv_session
 
     with device_lock(tv_id):
-        row, session = android_tv_session(hub, tv_id)
+        row, session = _android_session(hub, tv_id)
         try:
             return row, work(session)
-        finally:
-            session.close()
+        except Exception:
+            _drop_android_session(hub, tv_id)
+            raise
 
 
 def android_tv_status(hub: Hub, tv_id: int) -> dict[str, Any]:
@@ -771,14 +810,13 @@ def android_tv_power(hub: Hub, tv_id: int, action: str, *, confirm: bool, source
     if action == "off" and confirm is not True:
         raise ConfirmationRequired("off can turn the Android TV off; set confirm to true")
     with device_lock(tv_id):
-        row, session = android_tv_session(hub, tv_id)
+        row, session = _android_session(hub, tv_id)
         try:
             info = session.power(action, confirm=confirm)
         except Exception as exc:
             record_action(hub, source=source, action=f"android_tv_{action}", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
-            session.close()
+            _drop_android_session(hub, tv_id)
             raise
-        session.close()
     record_action(hub, source=source, action=f"android_tv_{action}", ok=True, detail=str(info.get("power_state") or ""), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
     return {"android_tv_id": tv_id, **info}
 
@@ -808,14 +846,13 @@ def android_tv_key(
     if any(item in POWER_OFF_KEYS for item in names) and confirm is not True:
         raise ConfirmationRequired("Sleep can turn the Android TV off; set confirm to true")
     with device_lock(tv_id):
-        row, session = android_tv_session(hub, tv_id)
+        row, session = _android_session(hub, tv_id)
         try:
             sent = session.send_keys(names, event=event, delay_ms=delay_ms, confirm=confirm)
         except Exception as exc:
             record_action(hub, source=source, action="android_tv_key", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
-            session.close()
+            _drop_android_session(hub, tv_id)
             raise
-        session.close()
     record_action(hub, source=source, action="android_tv_key", ok=True, detail=",".join(sent), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
     return {"android_tv_id": tv_id, "ok": True, "keys": sent, "event": event or "press"}
 
@@ -825,14 +862,13 @@ def android_tv_text(hub: Hub, tv_id: int, text: str, *, source: str) -> dict[str
     from wakehub.endpoints import android_tv_session
 
     with device_lock(tv_id):
-        row, session = android_tv_session(hub, tv_id)
+        row, session = _android_session(hub, tv_id)
         try:
             sent = session.send_text(text)
         except Exception as exc:
             record_action(hub, source=source, action="android_tv_text", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
-            session.close()
+            _drop_android_session(hub, tv_id)
             raise
-        session.close()
     record_action(hub, source=source, action="android_tv_text", ok=True, detail=str(len(sent)), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
     return {"android_tv_id": tv_id, "ok": True, "length": len(sent)}
 
@@ -842,14 +878,13 @@ def android_tv_launch(hub: Hub, tv_id: int, target: str, *, source: str) -> dict
     from wakehub.endpoints import android_tv_session
 
     with device_lock(tv_id):
-        row, session = android_tv_session(hub, tv_id)
+        row, session = _android_session(hub, tv_id)
         try:
             launched = session.launch(target)
         except Exception as exc:
             record_action(hub, source=source, action="android_tv_launch", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
-            session.close()
+            _drop_android_session(hub, tv_id)
             raise
-        session.close()
     record_action(hub, source=source, action="android_tv_launch", ok=True, detail=launched, target_kind="android_tv", target_id=tv_id, target_name=row["name"])
     return {"android_tv_id": tv_id, "ok": True, "app": launched}
 
@@ -859,34 +894,56 @@ def android_tv_pair(hub: Hub, tv_id: int, *, source: str) -> dict[str, Any]:
     from wakehub.endpoints import android_tv_session
 
     with device_lock(tv_id):
-        row, session = android_tv_session(hub, tv_id)
+        row, session = _android_session(hub, tv_id)
         try:
             result = session.pair_adb()
         except Exception as exc:
             record_action(hub, source=source, action="android_tv_pair", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
-            session.close()
+            _drop_android_session(hub, tv_id)
             raise
-        session.close()
     record_action(hub, source=source, action="android_tv_pair", ok=True, detail="adb", target_kind="android_tv", target_id=tv_id, target_name=row["name"])
     return {"android_tv_id": tv_id, **result}
 
 
 def android_tv_remote_pair(hub: Hub, tv_id: int, code: str | None, *, source: str) -> dict[str, Any]:
+    from wakehub.clients.android_remote import drop_pairing, hold_pairing, take_pairing
     from wakehub.clients.android_tv import device_lock
     from wakehub.endpoints import android_tv_session, mark_android_remote_paired
 
     with device_lock(tv_id):
-        row, session = android_tv_session(hub, tv_id)
+        row = None
         try:
-            result = session.finish_remote_pair(code) if code else session.start_remote_pair()
+            if code:
+                remote = take_pairing(tv_id)
+                try:
+                    remote.finish_pairing(code)
+                    result = {"paired": True, "transport": "remote"}
+                except Exception:
+                    remote.close()
+                    raise
+                remote.close()
+                row = hub.query_one("SELECT name FROM android_tvs WHERE id = ?", (tv_id,))
+            else:
+                drop_pairing(tv_id)
+                row, session = android_tv_session(hub, tv_id)
+                try:
+                    session.start_remote_pair()
+                    if session.remote is None:
+                        raise WakeHubError("remote failed: no remote transport is configured")
+                    hold_pairing(tv_id, session.remote)
+                    session.remote = None
+                finally:
+                    session.close()
+                result = {"pairing": True, "transport": "remote", "message": "Enter the code shown on the TV."}
         except Exception as exc:
-            record_action(hub, source=source, action="android_tv_remote_pair", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
-            session.close()
+            drop_pairing(tv_id)
+            name = row["name"] if row is not None else str(tv_id)
+            record_action(hub, source=source, action="android_tv_remote_pair", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=name)
             raise
-        session.close()
     if result.get("paired"):
         mark_android_remote_paired(hub, tv_id)
-    record_action(hub, source=source, action="android_tv_remote_pair", ok=True, detail="remote", target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+    name = row["name"] if row is not None else str(tv_id)
+    record_action(hub, source=source, action="android_tv_remote_pair", ok=True, detail="remote", target_kind="android_tv", target_id=tv_id, target_name=name)
     return {"android_tv_id": tv_id, **result}
 
 

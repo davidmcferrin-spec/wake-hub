@@ -42,8 +42,6 @@ class AdbShellTransport:
             self.connect()
         try:
             output = self._device.shell(command, timeout_s=SHELL_TIMEOUT_S)
-        except TypeError:
-            output = self._device.shell(command)
         except Exception as exc:
             self.close()
             raise UpstreamError(str(exc)) from exc

@@ -167,9 +167,18 @@ def key_command(key: str, event: str = "press") -> str:
     raise WakeHubError("Android TV key event must be press, down, or up")
 
 
+def text_commands(text: str) -> list[str]:
+    cleaned = require_text(text)
+    # input text turns every %s into a space and has no escape, so split a literal %s.
+    parts = re.split(r"(?<=%)(?=s)", cleaned)
+    return ["input text " + shlex.quote(part.replace(" ", "%s")) for part in parts]
+
+
 def text_command(text: str) -> str:
-    cleaned = require_text(text).replace(" ", "%s")
-    return "input text " + shlex.quote(cleaned)
+    commands = text_commands(text)
+    if len(commands) != 1:
+        raise WakeHubError("Android TV text with a literal %s needs more than one command")
+    return commands[0]
 
 
 def launch_command(package: str) -> str:
@@ -351,15 +360,19 @@ class AndroidTvSession:
         errors = []
         if self._want_adb():
             try:
-                if time.monotonic() >= deadline:
-                    raise WakeHubError("Android TV text entry ran out of time")
-                self._adb_shell(text_command(cleaned))
+                for command in text_commands(cleaned):
+                    if time.monotonic() >= deadline:
+                        raise WakeHubError("Android TV text entry ran out of time")
+                    self._adb_shell(command)
                 self.used = "adb"
                 return cleaned
             except Exception as exc:
                 errors.append(f"ADB failed: {exc}")
                 if self.transport == "adb":
                     raise UpstreamError(errors[-1]) from exc
+        if time.monotonic() >= deadline:
+            errors.append("Android TV text entry ran out of time")
+            raise UpstreamError("; ".join(errors))
         if self._want_remote():
             try:
                 assert self.remote is not None
