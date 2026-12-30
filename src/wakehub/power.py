@@ -9,6 +9,7 @@ from typing import Any
 from wakehub.clients.jetkvm import DESTRUCTIVE_ATX
 from wakehub.clients.ups import DESTRUCTIVE as UPS_DESTRUCTIVE
 from wakehub.clients.roku import KEYS as ROKU_KEYS
+from wakehub.clients.roku import require_app_id, require_key
 from wakehub.endpoints import (
     amt_client,
     jetkvm_client,
@@ -490,6 +491,159 @@ def roku_power(hub: Hub, roku_id: int, action: str, *, confirm: bool, source: st
     client.close()
     record_action(hub, source=source, action=f"roku_{action}", ok=True, detail=str(info.get("power_mode") or ""), target_kind="roku", target_id=roku_id, target_name=row["name"])
     return {"roku_id": roku_id, "action": action, "ok": True, **info}
+
+
+def roku_device_info(hub: Hub, roku_id: int) -> dict[str, Any]:
+    return roku_status(hub, roku_id)
+
+
+def roku_key(
+    hub: Hub,
+    roku_id: int,
+    *,
+    key: str | None = None,
+    keys: list[str] | None = None,
+    event: str = "press",
+    delay_ms: int = 80,
+    source: str,
+) -> dict[str, Any]:
+    sequence = _roku_sequence(key, keys)
+    row, client = roku_client(hub, roku_id)
+    try:
+        sent = client.send_keys(sequence, event=event, delay_ms=delay_ms)
+    except Exception as exc:
+        record_action(hub, source=source, action="roku_key", ok=False, detail=str(exc), target_kind="roku", target_id=roku_id, target_name=row["name"])
+        client.close()
+        raise
+    client.close()
+    record_action(hub, source=source, action="roku_key", ok=True, detail=",".join(sent), target_kind="roku", target_id=roku_id, target_name=row["name"])
+    return {"roku_id": roku_id, "ok": True, "keys": sent, "event": event or "press"}
+
+
+def roku_text(hub: Hub, roku_id: int, text: str, *, delay_ms: int = 40, source: str) -> dict[str, Any]:
+    row, client = roku_client(hub, roku_id)
+    try:
+        sent = client.send_text(text, delay_ms=delay_ms)
+    except Exception as exc:
+        record_action(hub, source=source, action="roku_text", ok=False, detail=str(exc), target_kind="roku", target_id=roku_id, target_name=row["name"])
+        client.close()
+        raise
+    client.close()
+    record_action(hub, source=source, action="roku_text", ok=True, detail=str(len(sent)), target_kind="roku", target_id=roku_id, target_name=row["name"])
+    return {"roku_id": roku_id, "ok": True, "length": len(sent)}
+
+
+def roku_launch(
+    hub: Hub,
+    roku_id: int,
+    app_id: str,
+    *,
+    content_id: str | None = None,
+    media_type: str | None = None,
+    source: str,
+) -> dict[str, Any]:
+    checked = require_app_id(app_id)
+    row, client = roku_client(hub, roku_id)
+    try:
+        client.launch(checked, content_id=content_id, media_type=media_type)
+    except Exception as exc:
+        record_action(hub, source=source, action="roku_launch", ok=False, detail=str(exc), target_kind="roku", target_id=roku_id, target_name=row["name"])
+        client.close()
+        raise
+    client.close()
+    record_action(hub, source=source, action="roku_launch", ok=True, detail=checked, target_kind="roku", target_id=roku_id, target_name=row["name"])
+    return {"roku_id": roku_id, "ok": True, "app_id": checked}
+
+
+def roku_install(hub: Hub, roku_id: int, app_id: str, *, source: str) -> dict[str, Any]:
+    checked = require_app_id(app_id)
+    row, client = roku_client(hub, roku_id)
+    try:
+        client.install(checked)
+    except Exception as exc:
+        record_action(hub, source=source, action="roku_install", ok=False, detail=str(exc), target_kind="roku", target_id=roku_id, target_name=row["name"])
+        client.close()
+        raise
+    client.close()
+    record_action(hub, source=source, action="roku_install", ok=True, detail=checked, target_kind="roku", target_id=roku_id, target_name=row["name"])
+    return {"roku_id": roku_id, "ok": True, "app_id": checked}
+
+
+def roku_input(hub: Hub, roku_id: int, params: dict[str, Any], *, source: str) -> dict[str, Any]:
+    row, client = roku_client(hub, roku_id)
+    try:
+        client.send_input(params)
+    except Exception as exc:
+        record_action(hub, source=source, action="roku_input", ok=False, detail=str(exc), target_kind="roku", target_id=roku_id, target_name=row["name"])
+        client.close()
+        raise
+    client.close()
+    record_action(hub, source=source, action="roku_input", ok=True, detail="input", target_kind="roku", target_id=roku_id, target_name=row["name"])
+    return {"roku_id": roku_id, "ok": True}
+
+
+def roku_search(
+    hub: Hub,
+    roku_id: int,
+    keyword: str,
+    *,
+    search_type: str | None = None,
+    title: str | None = None,
+    season: str | None = None,
+    source: str,
+) -> dict[str, Any]:
+    row, client = roku_client(hub, roku_id)
+    try:
+        client.search(keyword, kind=search_type, title=title, season=season)
+    except Exception as exc:
+        record_action(hub, source=source, action="roku_search", ok=False, detail=str(exc), target_kind="roku", target_id=roku_id, target_name=row["name"])
+        client.close()
+        raise
+    client.close()
+    record_action(hub, source=source, action="roku_search", ok=True, detail=str(keyword), target_kind="roku", target_id=roku_id, target_name=row["name"])
+    return {"roku_id": roku_id, "ok": True, "keyword": keyword}
+
+
+def roku_apps(hub: Hub, roku_id: int) -> dict[str, Any]:
+    return _roku_read(hub, roku_id, lambda client: {"apps": client.apps()})
+
+
+def roku_active_app(hub: Hub, roku_id: int) -> dict[str, Any]:
+    return _roku_read(hub, roku_id, lambda client: client.active_app())
+
+
+def roku_icon(hub: Hub, roku_id: int, app_id: str) -> dict[str, Any]:
+    return _roku_read(hub, roku_id, lambda client: client.icon(app_id))
+
+
+def roku_media(hub: Hub, roku_id: int) -> dict[str, Any]:
+    return _roku_read(hub, roku_id, lambda client: client.media_player())
+
+
+def roku_channels(hub: Hub, roku_id: int) -> dict[str, Any]:
+    return _roku_read(hub, roku_id, lambda client: client.tv_channels())
+
+
+def _roku_read(hub: Hub, roku_id: int, reader) -> dict[str, Any]:
+    _row, client = roku_client(hub, roku_id)
+    try:
+        payload = reader(client)
+    finally:
+        client.close()
+    return {"roku_id": roku_id, **payload}
+
+
+def _roku_sequence(key: str | None, keys: list[str] | None) -> list[str]:
+    sequence: list[str] = []
+    if keys:
+        if not isinstance(keys, list):
+            raise WakeHubError("Roku keys must be a list")
+        sequence.extend(str(item) for item in keys)
+    if key not in (None, ""):
+        sequence.append(str(key))
+    if not sequence:
+        raise WakeHubError("Roku key needs key or keys")
+    return [require_key(item) for item in sequence]
 
 
 def _samsung_broadcast(hub: Hub, row) -> str:

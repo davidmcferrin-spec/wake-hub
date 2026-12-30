@@ -12,13 +12,13 @@ from wakehub.hub import Hub
 from wakehub.inventory import utcnow
 from wakehub.tags import canonical_tags, has_tags
 
-ACTIONS = {"wake", "on", "off", "cycle", "shutdown"}
+ACTIONS = {"wake", "on", "off", "cycle", "shutdown", "launch", "key"}
 TARGET_KINDS = {"device", "plug", "roku", "outlet", "tag"}
 ON_ERROR = {"stop", "continue"}
 _SUPPORTS = {
-    "device": ACTIONS,
+    "device": {"wake", "on", "off", "cycle", "shutdown"},
     "plug": {"on", "off", "cycle"},
-    "roku": {"on", "off"},
+    "roku": {"on", "off", "launch", "key"},
     "outlet": {"on", "off", "cycle"},
 }
 
@@ -114,7 +114,7 @@ def run_salvo(hub: Hub, salvo: str, *, confirm: bool, dry_run: bool, source: str
             time.sleep(step["delay_seconds"])
         rows: list[dict[str, Any]] = []
         for target in step["targets"]:
-            outcome = _execute(hub, current["name"], step["action"], target, source)
+            outcome = _execute(hub, current["name"], step, target, source)
             rows.append(outcome)
             if not outcome["ok"] and current["on_error"] == "stop":
                 stopped = True
@@ -132,13 +132,22 @@ def run_salvo(hub: Hub, salvo: str, *, confirm: bool, dry_run: bool, source: str
 
 def _plan_step(hub: Hub, index: int, step: dict[str, Any]) -> dict[str, Any]:
     method = str(step.get("method") or "auto")
-    return {
+    planned = {
         "step": index,
         "action": step["action"],
         "delay_seconds": step["delay_seconds"],
         "method": method,
         "targets": [{**item, "method": method} for item in _targets(hub, step)],
     }
+    if step.get("app_id"):
+        planned["app_id"] = step["app_id"]
+    if step.get("key"):
+        planned["key"] = step["key"]
+    if step.get("content_id"):
+        planned["content_id"] = step["content_id"]
+    if step.get("media_type"):
+        planned["media_type"] = step["media_type"]
+    return planned
 
 
 def _targets(hub: Hub, step: dict[str, Any]) -> list[dict[str, Any]]:
@@ -188,10 +197,11 @@ def _one(hub: Hub, kind: str, item_id: int) -> dict[str, Any]:
     return {"kind": kind, "id": row["id"], "name": row["name"], "missing": False}
 
 
-def _execute(hub: Hub, salvo_name: str, action: str, target: dict[str, Any], source: str) -> dict[str, Any]:
+def _execute(hub: Hub, salvo_name: str, step: dict[str, Any], target: dict[str, Any], source: str) -> dict[str, Any]:
     from wakehub.inventory import record_action, wake_device
-    from wakehub.power import dispatch_device, plug_power, roku_power
+    from wakehub.power import dispatch_device, plug_power, roku_key, roku_launch, roku_power
 
+    action = step["action"]
     kind = target["kind"]
     item_id = target["id"]
     name = target["name"]
@@ -212,6 +222,17 @@ def _execute(hub: Hub, salvo_name: str, action: str, target: dict[str, Any], sou
             from wakehub.power import set_pdu_outlet
 
             set_pdu_outlet(hub, int(target["pdu_id"]), int(target["number"]), action, confirm=True, source=source)
+        elif action == "launch":
+            roku_launch(
+                hub,
+                item_id,
+                str(step.get("app_id") or ""),
+                content_id=step.get("content_id"),
+                media_type=step.get("media_type"),
+                source=source,
+            )
+        elif action == "key":
+            roku_key(hub, item_id, key=str(step.get("key") or ""), source=source)
         else:
             roku_power(hub, item_id, action, confirm=True, source=source)
     except Exception as exc:
@@ -222,12 +243,17 @@ def _execute(hub: Hub, salvo_name: str, action: str, target: dict[str, Any], sou
 
 
 def _step_view(step: dict[str, Any]) -> dict[str, Any]:
-    return {
+    view = {
         "step": step["step"],
         "action": step["action"],
         "delay_seconds": step["delay_seconds"],
         "method": step.get("method") or "auto",
     }
+    if step.get("app_id"):
+        view["app_id"] = step["app_id"]
+    if step.get("key"):
+        view["key"] = step["key"]
+    return view
 
 
 def _targets_view(step: dict[str, Any]) -> list[dict[str, Any]]:
@@ -316,11 +342,13 @@ def _step(hub: Hub, item: object, index: int) -> dict[str, Any]:
         raise WakeHubError(f"step {index + 1} must be an object")
     action = str(item.get("action") or "")
     if action not in ACTIONS:
-        raise WakeHubError(f"step {index + 1} action must be wake, on, off, cycle, or shutdown")
+        raise WakeHubError(f"step {index + 1} action must be wake, on, off, cycle, shutdown, launch, or key")
     kind = str(item.get("target_kind") or "")
     if kind not in TARGET_KINDS:
         raise WakeHubError(f"step {index + 1} target must be a device, plug, roku, outlet, or tag")
     if kind != "tag" and action not in _SUPPORTS[kind]:
+        raise WakeHubError(f"a {kind} cannot {action}")
+    if action in {"launch", "key"} and kind not in {"roku", "tag"}:
         raise WakeHubError(f"a {kind} cannot {action}")
     try:
         delay = float(item.get("delay_seconds") or 0)
@@ -342,7 +370,7 @@ def _step(hub: Hub, item: object, index: int) -> dict[str, Any]:
     method = str(item.get("method") or "auto")
     if method not in {"auto", "wol", "amt", "jetkvm", "plug", "pdu", "ups", "roku", "samsung"}:
         raise WakeHubError(f"step {index + 1} method must be auto or a control method")
-    return {
+    stored = {
         "target_kind": kind,
         "target_id": target_id,
         "tags": tags,
@@ -350,6 +378,19 @@ def _step(hub: Hub, item: object, index: int) -> dict[str, Any]:
         "delay_seconds": delay,
         "method": method,
     }
+    if action == "launch":
+        from wakehub.clients.roku import require_app_id, require_content_id, require_media_type
+
+        stored["app_id"] = require_app_id(item.get("app_id"))
+        if item.get("content_id") not in (None, ""):
+            stored["content_id"] = require_content_id(item.get("content_id"))
+        if item.get("media_type") not in (None, ""):
+            stored["media_type"] = require_media_type(item.get("media_type"))
+    if action == "key":
+        from wakehub.clients.roku import require_key
+
+        stored["key"] = require_key(item.get("key"))
+    return stored
 
 
 def _unique_slug(hub: Hub, value: object, *, exclude_id: int | None = None, explicit: bool = False) -> str:

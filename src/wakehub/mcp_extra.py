@@ -271,6 +271,90 @@ def register(server) -> None:
 
     @server.tool()
     @expose
+    def roku_key(
+        roku_id: int,
+        key: str | None = None,
+        keys: list[str] | None = None,
+        event: str = "press",
+        delay_ms: int = 80,
+    ) -> dict[str, Any]:
+        """Send one documented ECP key, or a short sequence. event is press, down, or up."""
+        return actions.roku_key(get_hub(), roku_id, key=key, keys=keys, event=event, delay_ms=delay_ms, source="mcp")
+
+    @server.tool()
+    @expose
+    def roku_text(roku_id: int, text: str, delay_ms: int = 40) -> dict[str, Any]:
+        """Type text with Lit_ keys while the Roku on-screen keyboard is open."""
+        return actions.roku_text(get_hub(), roku_id, text, delay_ms=delay_ms, source="mcp")
+
+    @server.tool()
+    @expose
+    def roku_launch(roku_id: int, app_id: str, content_id: str | None = None, media_type: str | None = None) -> dict[str, Any]:
+        """Launch a Roku app. Optional content_id and media_type deep-link into that app."""
+        return actions.roku_launch(get_hub(), roku_id, app_id, content_id=content_id, media_type=media_type, source="mcp")
+
+    @server.tool()
+    @expose
+    def roku_install(roku_id: int, app_id: str) -> dict[str, Any]:
+        """Open the Roku install page for an app id."""
+        return actions.roku_install(get_hub(), roku_id, app_id, source="mcp")
+
+    @server.tool()
+    @expose
+    def roku_input(roku_id: int, params: dict[str, str]) -> dict[str, Any]:
+        """Send named input parameters to the app currently running on the Roku."""
+        return actions.roku_input(get_hub(), roku_id, params, source="mcp")
+
+    @server.tool()
+    @expose
+    def roku_search(
+        roku_id: int,
+        keyword: str,
+        type: str | None = None,
+        title: str | None = None,
+        season: str | None = None,
+    ) -> dict[str, Any]:
+        """Open Roku search/browse. Newer Roku OS versions may refuse this command."""
+        return actions.roku_search(get_hub(), roku_id, keyword, search_type=type, title=title, season=season, source="mcp")
+
+    @server.tool()
+    @expose
+    def roku_apps(roku_id: int) -> dict[str, Any]:
+        """List apps installed on the Roku."""
+        return actions.roku_apps(get_hub(), roku_id)
+
+    @server.tool()
+    @expose
+    def roku_active_app(roku_id: int) -> dict[str, Any]:
+        """Read the app currently in the foreground."""
+        return actions.roku_active_app(get_hub(), roku_id)
+
+    @server.tool()
+    @expose
+    def roku_icon(roku_id: int, app_id: str) -> dict[str, Any]:
+        """Read a size-capped app icon as base64."""
+        return actions.roku_icon(get_hub(), roku_id, app_id)
+
+    @server.tool()
+    @expose
+    def roku_media(roku_id: int) -> dict[str, Any]:
+        """Read media-player state: play, pause, position and duration."""
+        return actions.roku_media(get_hub(), roku_id)
+
+    @server.tool()
+    @expose
+    def roku_channels(roku_id: int) -> dict[str, Any]:
+        """Read tuner channels and the active channel on a Roku TV."""
+        return actions.roku_channels(get_hub(), roku_id)
+
+    @server.tool()
+    @expose
+    def roku_device_info(roku_id: int) -> dict[str, Any]:
+        """Read model, software version, network, TV support and power mode."""
+        return actions.roku_device_info(get_hub(), roku_id)
+
+    @server.tool()
+    @expose
     def list_samsung() -> list[dict[str, Any]]:
         """List Samsung TVs. Tokens are not included; token_set says whether Pair has stored one."""
         return ends.list_samsung(get_hub())
@@ -352,7 +436,7 @@ def register(server) -> None:
     @server.tool()
     @expose
     def add_salvo(name: str, steps: list[dict] | None = None, on_error: str = "stop", slug: str | None = None) -> dict[str, Any]:
-        """Save a salvo. Each step targets one device, plug, or Roku, or a tag list that must all match. action is wake, on, off, cycle, or shutdown. delay_seconds waits before that step. on_error is stop or continue. slug is the stable path; leave it empty to build one from the name."""
+        """Save a salvo. Each step targets one device, plug, or Roku, or a tag list that must all match. action is wake, on, off, cycle, or shutdown. A Roku step can also use launch with app_id, or key with a remote key. delay_seconds waits before that step. on_error is stop or continue. slug is the stable path; leave it empty to build one from the name."""
         from wakehub.salvos import add_salvo as create
 
         return create(get_hub(), {"name": name, "steps": steps or [], "on_error": on_error, "slug": slug})
