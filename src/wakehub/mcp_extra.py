@@ -350,6 +350,12 @@ def register(server) -> None:
 
     @server.tool()
     @expose
+    def roku_tune(roku_id: int, channel: str) -> dict[str, Any]:
+        """Tune a Roku TV to a channel such as 5 or 5.1. Players without a tuner cannot tune."""
+        return actions.roku_tune(get_hub(), roku_id, channel, source="mcp")
+
+    @server.tool()
+    @expose
     def roku_device_info(roku_id: int) -> dict[str, Any]:
         """Read model, software version, network, TV support and power mode."""
         return actions.roku_device_info(get_hub(), roku_id)
