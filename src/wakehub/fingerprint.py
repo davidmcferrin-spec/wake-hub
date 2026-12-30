@@ -33,6 +33,10 @@ def suggest(
         add(50, "roku", "medium", "Roku MAC address", ["roku"])
     elif 8060 in ports:
         add(70, "roku", "medium", "Port 8060 is open", ["roku"])
+    if "android_tv" in http or any("androidtvremote" in name for name in names):
+        add(100, "android_tv", "high", "Android TV remote mDNS or ADB port", ["android_tv"])
+    elif 5555 in ports or 6466 in ports:
+        add(70, "android_tv", "medium", "ADB or Google TV remote port is open", ["android_tv"])
     if "samsung" in http:
         add(100, "samsung", "high", "Samsung TV device info", ["samsung"])
     elif _has(vendor, ("samsung",)) and 8001 in ports:
@@ -97,4 +101,5 @@ def _prefill_kind(kind: str) -> str:
         "ups": "ups",
         "roku": "roku",
         "samsung": "samsung",
+        "android_tv": "android_tv",
     }.get(kind, "device")

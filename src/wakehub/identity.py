@@ -21,6 +21,7 @@ TABLES = {
     "ups": ("ups_cards", False),
     "roku": ("rokus", False),
     "samsung": ("samsung_tvs", True),
+    "android_tv": ("android_tvs", False),
 }
 
 LABELS = {
@@ -32,6 +33,7 @@ LABELS = {
     "ups": "UPS",
     "roku": "Roku",
     "samsung": "Samsung TV",
+    "android_tv": "Android TV",
 }
 
 

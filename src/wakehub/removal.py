@@ -10,7 +10,7 @@ from wakehub.hub import Hub
 from wakehub.inventory import utcnow
 from wakehub.tags import has_tags, normalize_tags
 
-KINDS = ("device", "pdu", "amt", "jetkvm", "plug", "ups", "roku", "samsung")
+KINDS = ("device", "pdu", "amt", "jetkvm", "plug", "ups", "roku", "samsung", "android_tv")
 _TABLE = {
     "device": "devices",
     "pdu": "pdus",
@@ -20,6 +20,7 @@ _TABLE = {
     "ups": "ups_cards",
     "roku": "rokus",
     "samsung": "samsung_tvs",
+    "android_tv": "android_tvs",
 }
 _METHOD_ID = {
     "pdu": "pdu_id",
@@ -29,8 +30,9 @@ _METHOD_ID = {
     "ups": "ups_id",
     "roku": "roku_id",
     "samsung": "samsung_id",
+    "android_tv": "android_tv_id",
 }
-_HARDWARE_TABLES = ("amt_endpoints", "jetkvm_endpoints", "plugs", "ups_cards", "rokus", "samsung_tvs")
+_HARDWARE_TABLES = ("amt_endpoints", "jetkvm_endpoints", "plugs", "ups_cards", "rokus", "samsung_tvs", "android_tvs")
 
 
 def detach(hub: Hub, kind: str, item_id: int) -> list[str]:
@@ -70,7 +72,7 @@ def _resolve(hub: Hub, targets: list[dict[str, Any]], tags: list[str]) -> list[d
     for item in targets:
         kind = str(item.get("kind") or "")
         if kind not in _TABLE:
-            raise WakeHubError("bulk remove kind must be device, pdu, amt, jetkvm, plug, ups, roku, or samsung")
+            raise WakeHubError("bulk remove kind must be device, pdu, amt, jetkvm, plug, ups, roku, samsung, or android_tv")
         if item.get("id") is None:
             raise WakeHubError("bulk remove target needs an id")
         row = hub.query_one(f"SELECT id, name FROM {_TABLE[kind]} WHERE id = ?", (int(item["id"]),))
@@ -127,7 +129,7 @@ def _delete(hub: Hub, kind: str, item_id: int) -> None:
 
         remove_device(hub, item_id)
         return
-    from wakehub.endpoints import remove_amt, remove_jetkvm, remove_pdu, remove_plug, remove_roku, remove_samsung, remove_ups
+    from wakehub.endpoints import remove_amt, remove_android_tv, remove_jetkvm, remove_pdu, remove_plug, remove_roku, remove_samsung, remove_ups
 
     {
         "pdu": remove_pdu,
@@ -137,4 +139,5 @@ def _delete(hub: Hub, kind: str, item_id: int) -> None:
         "ups": remove_ups,
         "roku": remove_roku,
         "samsung": remove_samsung,
+        "android_tv": remove_android_tv,
     }[kind](hub, item_id)

@@ -316,7 +316,7 @@ def get_scan(hub: Hub, scan_id: int) -> dict[str, Any]:
 
 def _attach_device(hub: Hub, suggestion: dict[str, Any], mac: str | None, hostname: str | None) -> dict[str, Any] | None:
     kind = str(suggestion.get("type") or "")
-    if kind not in {"amt", "jetkvm", "shelly", "kasa", "roku", "samsung"}:
+    if kind not in {"amt", "jetkvm", "shelly", "kasa", "roku", "samsung", "android_tv"}:
         return None
     from wakehub.identity import mac_key
 
@@ -337,7 +337,7 @@ def _attach_device(hub: Hub, suggestion: dict[str, Any], mac: str | None, hostna
         name = str(device["name"] or "").strip().casefold()
         host = str(device["host"] or "").strip().casefold()
         if (wanted_mac and device_mac == wanted_mac) or (host_name and host_name in {name, host}):
-            label = {"amt": "AMT", "jetkvm": "JetKVM", "shelly": "Shelly", "kasa": "Kasa", "roku": "Roku", "samsung": "Samsung TV"}[kind]
+            label = {"amt": "AMT", "jetkvm": "JetKVM", "shelly": "Shelly", "kasa": "Kasa", "roku": "Roku", "samsung": "Samsung TV", "android_tv": "Android TV"}[kind]
             return {"device_id": device["id"], "name": device["name"], "label": f"Add {label} to {device['name']}"}
     return None
 
@@ -361,7 +361,7 @@ def _remember_method(hub: Hub, device_id: int | None, method: dict[str, Any]) ->
 
 
 def add_from_scan(hub: Hub, scan_id: int, host_id: int, kind: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-    from wakehub.endpoints import add_amt, add_jetkvm, add_pdu, add_plug, add_roku, add_samsung, add_ups
+    from wakehub.endpoints import add_amt, add_android_tv, add_jetkvm, add_pdu, add_plug, add_roku, add_samsung, add_ups
 
     scan = get_scan(hub, scan_id)
     host = next((item for item in scan["hosts"] if item["id"] == host_id), None)
@@ -402,7 +402,9 @@ def add_from_scan(hub: Hub, scan_id: int, host_id: int, kind: str, payload: dict
         return add_roku(hub, {"name": name, "host": host["ip"], "port": int(extra.pop("port", None) or 8060), **extra})
     if kind == "samsung":
         return add_samsung(hub, {"name": name, "host": host["ip"], "mac": extra.pop("mac", None) or host.get("mac"), **extra})
-    raise WakeHubError("kind must be device, pdu, amt, jetkvm, plug, ups, roku, or samsung")
+    if kind == "android_tv":
+        return add_android_tv(hub, {"name": name, "host": host["ip"], **extra})
+    raise WakeHubError("kind must be device, pdu, amt, jetkvm, plug, ups, roku, samsung, or android_tv")
 
 
 def discover_subnet(
@@ -436,11 +438,13 @@ def discover_subnet(
         mdns_job = pool.submit(_mdns_names)
         ssdp_job = pool.submit(_roku_ssdp)
         samsung_job = pool.submit(_samsung_ssdp)
+        android_job = pool.submit(_android_tv_mdns)
         pings = {pool.submit(ping, ip, 1): ip for ip in hosts}
         arp = arp_job.result()
         names_by_ip = mdns_job.result()
         roku_ips = ssdp_job.result()
         samsung_ips = samsung_job.result()
+        android_ips = android_job.result()
         for job in as_completed(pings):
             ip = pings[job]
             done += 1
@@ -512,6 +516,8 @@ def discover_subnet(
                     on_found(described)
         for ip in samsung_ips:
             _note_samsung(found, ip, network, arp, names_by_ip, on_found)
+        for ip in android_ips:
+            _note_android_tv(found, ip, network, arp, names_by_ip, on_found)
     return list(found.values())
 
 
@@ -554,7 +560,7 @@ def _fingerprint(ip: str, mac: str, mdns: list[str] | None = None) -> tuple[list
     kinds: list[str] = []
     ports: set[int] = set()
     with ThreadPoolExecutor(max_workers=8) as pool:
-        checks = {pool.submit(_port_open, ip, port): port for port in (80, 443, 16992, 16993, 9999, 161, 8060, 8001)}
+        checks = {pool.submit(_port_open, ip, port): port for port in (80, 443, 16992, 16993, 9999, 161, 8060, 8001, 5555, 6466)}
         for job in as_completed(checks):
             if job.result():
                 ports.add(checks[job])
@@ -577,6 +583,8 @@ def _fingerprint(ip: str, mac: str, mdns: list[str] | None = None) -> tuple[list
         kinds.append("ups")
     if 8060 in ports and "roku" not in kinds:
         kinds.append("roku")
+    if (5555 in ports or 6466 in ports) and "android_tv" not in kinds:
+        kinds.append("android_tv")
     suggestion = suggest(vendor=vendor(mac), mac=mac, ports=ports, http_kinds=http, mdns=mdns or [])
     detail = {"ports": sorted(ports), "suggestion": suggestion}
     if shelly:
@@ -716,6 +724,7 @@ def _inventory_index(hub: Hub) -> dict[str, list[dict[str, Any]]]:
         ("ups_cards", "ups"),
         ("rokus", "roku"),
         ("samsung_tvs", "samsung"),
+        ("android_tvs", "android_tv"),
     ):
         for row in hub.query(f"SELECT id, name, host, host_key FROM {table}"):
             remember(row["host_key"] or normalize_host(row["host"]), kind, row["id"], row["name"])
@@ -764,6 +773,49 @@ def _note_samsung(found, ip, network, arp, names_by_ip, on_found) -> None:
     found[ip] = described
     if on_found:
         on_found(described)
+
+
+def _note_android_tv(found, ip, network, arp, names_by_ip, on_found) -> None:
+    from wakehub.fingerprint import suggest
+
+    own_names = names_by_ip.get(ip, [])
+    if ip in found:
+        kinds = found[ip].setdefault("kinds", [])
+        if "android_tv" not in kinds:
+            kinds.append("android_tv")
+        detail = found[ip].setdefault("detail", {})
+        detail["suggestion"] = suggest(
+            vendor=found[ip].get("vendor") or "",
+            mac=found[ip].get("mac") or "",
+            ports=set(detail.get("ports") or []),
+            http_kinds=kinds,
+            mdns=own_names + ["_androidtvremote2._tcp"],
+        )
+        return
+    mac = arp.get(ip, "")
+    described = {
+        "ip": ip,
+        "mac": mac or None,
+        "hostname": _hostname(ip),
+        "vendor": vendor(mac),
+        "kinds": ["android_tv"],
+        "detail": {
+            "ports": [],
+            "suggestion": suggest(vendor=vendor(mac), mac=mac, ports=set(), http_kinds=["android_tv"], mdns=own_names + ["_androidtvremote2._tcp"]),
+        },
+    }
+    found[ip] = described
+    if on_found:
+        on_found(described)
+
+
+def _android_tv_mdns() -> set[str]:
+    from wakehub.clients.android_tv import discover_remote
+
+    try:
+        return set(discover_remote())
+    except Exception:
+        return set()
 
 
 def _samsung_ssdp() -> set[str]:

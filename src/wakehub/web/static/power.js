@@ -1,6 +1,6 @@
 state.scans = [];
 state.scan = null;
-state.power = { pdus: [], amts: [], jetkvms: [], plugs: [], ups: [], rokus: [], samsung: [] };
+state.power = { pdus: [], amts: [], jetkvms: [], plugs: [], ups: [], rokus: [], samsung: [], androidTvs: [] };
 
 async function refreshScans() {
   state.scans = await api("GET", "/api/v1/scans");
@@ -34,6 +34,9 @@ async function refreshPower() {
   const samsung = await api("GET", "/api/v1/samsung");
   if (load !== powerLoad) return;
   state.power.samsung = samsung;
+  const androidTvs = await api("GET", "/api/v1/android-tvs");
+  if (load !== powerLoad) return;
+  state.power.androidTvs = androidTvs;
   const profiles = await api("GET", "/api/v1/credential-profiles");
   if (load !== powerLoad) return;
   state.power.profiles = profiles;
@@ -61,12 +64,13 @@ window.findHardware = function (kind, id) {
     ups: state.power.ups,
     roku: state.power.rokus,
     samsung: state.power.samsung,
+    android_tv: state.power.androidTvs,
   };
   return (lists[kind] || []).find((item) => item.id === Number(id)) || null;
 };
 
 window.hardwareKindLabel = function (kind) {
-  return { pdu: "PDU", amt: "AMT", jetkvm: "JetKVM", plug: "Plug", ups: "UPS", roku: "Roku", samsung: "Samsung TV" }[kind] || "Hardware";
+  return { pdu: "PDU", amt: "AMT", jetkvm: "JetKVM", plug: "Plug", ups: "UPS", roku: "Roku", samsung: "Samsung TV", android_tv: "Android TV" }[kind] || "Hardware";
 };
 
 function hardwareFields(kind, record) {
@@ -119,6 +123,16 @@ function hardwareFields(kind, record) {
     const help = editing ? "" : `<button type="button" class="ghost icon-button" id="roku-help" aria-expanded="false" aria-controls="roku-help-text">Info</button><p id="roku-help-text" class="sub hidden">Control by mobile apps must be enabled on the TV. Some models need network standby turned on to power back on.</p>`;
     return `${name}${hostPort}${help}${linked}${tagsField}`;
   }
+  if (kind === "android_tv") {
+    const transport = choice("transport", [["auto", "Auto"], ["adb", "ADB"], ["remote", "Remote"]], current.transport || "auto");
+    const help = `<p class="sub">ADB: open Settings, Device Preferences, Developer options, then Network debugging, and accept Allow on the TV. Remote: start pairing and enter the code shown on the TV.</p>`;
+    const pair = editing
+      ? `<button type="button" data-cap="android_tv_pair" data-fields="" data-id="${current.id}">Pair ADB</button>
+         <label>Remote code<input name="remote_code" maxlength="6" placeholder="Code on TV"></label>
+         <button type="button" data-cap="android_tv_remote_pair" data-fields="code" data-id="${current.id}">Pair remote</button>`
+      : "";
+    return `${name}<div class="pair"><label>Host<input name="host" required value="${shown("host")}"></label><label>ADB port<input name="adb_port" type="number" value="${shown("adb_port", "5555")}"></label></div><label>Transport${transport}</label>${help}${pair}${linked}${tagsField}`;
+  }
   if (kind === "samsung") {
     const hostMac = `<div class="pair"><label>Host<input name="host" required value="${shown("host")}"></label><label>MAC<input name="mac" value="${shown("mac")}" placeholder="AA:BB:CC:DD:EE:FF"></label></div>`;
     const help = `<p class="sub">Power on sends Wake-on-LAN. Enable Power On with Mobile, or network standby, on the TV. Pair shows Allow on the TV; press Allow so later keys can connect.</p>`;
@@ -160,11 +174,12 @@ const HARDWARE_FIELDS = {
   ups: "community,credential_profile_id,device_id,host,name,port,snmp_version,tags,v3_auth,v3_auth_proto,v3_priv,v3_priv_proto,v3_user",
   roku: "device_id,host,name,port,tags",
   samsung: "device_id,host,mac,name,tags",
+  android_tv: "adb_port,device_id,host,name,tags,transport",
 };
 
 window.hardwareEditor = function (kind, record) {
-  const cap = { pdu: "update_pdu", amt: "update_amt", jetkvm: "update_jetkvm", plug: "update_plug", ups: "update_ups", roku: "update_roku", samsung: "update_samsung" }[kind];
-  const path = { pdu: "pdus", amt: "amt", jetkvm: "jetkvm", plug: "plugs", ups: "ups", roku: "rokus", samsung: "samsung" }[kind];
+  const cap = { pdu: "update_pdu", amt: "update_amt", jetkvm: "update_jetkvm", plug: "update_plug", ups: "update_ups", roku: "update_roku", samsung: "update_samsung", android_tv: "update_android_tv" }[kind];
+  const path = { pdu: "pdus", amt: "amt", jetkvm: "jetkvm", plug: "plugs", ups: "ups", roku: "rokus", samsung: "samsung", android_tv: "android-tvs" }[kind];
   const reread = kind === "pdu"
     ? `<button type="button" data-cap="refresh_pdu_outlet_names" data-fields="" data-id="${record.id}">Re-read from device</button><button type="button" data-cap="pdu_name_diagnostics" data-fields="" data-id="${record.id}">Download PDU diagnostics</button>`
     : "";
@@ -172,7 +187,7 @@ window.hardwareEditor = function (kind, record) {
     ${hardwareFields(kind, record)}
     <div class="row-actions">
       <button type="button" data-save="1" data-cap="${cap}" data-fields="${HARDWARE_FIELDS[kind]}" data-id="${record.id}" data-path="${path}">Save</button>
-      <button type="button" class="danger delete" data-cap="${{ pdu: "remove_pdu", amt: "remove_amt", jetkvm: "remove_jetkvm", plug: "remove_plug", ups: "remove_ups", roku: "remove_roku", samsung: "remove_samsung" }[kind]}" data-fields="" data-id="${record.id}">Delete ${escapeHtml(record.name)}</button>
+      <button type="button" class="danger delete" data-cap="${{ pdu: "remove_pdu", amt: "remove_amt", jetkvm: "remove_jetkvm", plug: "remove_plug", ups: "remove_ups", roku: "remove_roku", samsung: "remove_samsung", android_tv: "remove_android_tv" }[kind]}" data-fields="" data-id="${record.id}">Delete ${escapeHtml(record.name)}</button>
       ${reread}
     </div>
   </form>`;
@@ -604,6 +619,16 @@ window.hardwareControls = function (kind, item, full) {
         <button type="button" class="ghost" data-cap="roku_apps" data-fields="" data-id="${id}" data-roku-remote="1">Remote</button>
       </div>`;
   }
+  if (kind === "android_tv") {
+    return `
+      ${statusPill(`android_tv-${id}`, "Checking")}
+      <div class="row-actions">
+        <button type="button" class="primary" data-cap="android_tv_power" data-fields="action,confirm" data-id="${id}" data-action="on">On</button>
+        <button type="button" class="danger" data-cap="android_tv_power" data-fields="action,confirm" data-id="${id}" data-action="off">Off</button>
+        <button type="button" class="ghost" data-cap="android_tv_status" data-fields="" data-id="${id}">Status</button>
+        <button type="button" class="ghost" data-cap="android_tv_apps" data-fields="" data-id="${id}" data-android-remote="1">Remote</button>
+      </div>`;
+  }
   if (kind === "samsung") {
     const key = (code, label) => `<button type="button" data-cap="samsung_key" data-fields="key" data-id="${id}" data-key="${code}">${label}</button>`;
     const remote = full ? `
@@ -957,7 +982,9 @@ async function loadPowerHistory(plugId, append) {
 window.loadOperateStatus = async function () {
   const jobs = new Map();
   document.querySelectorAll("[data-live-status]").forEach((node) => {
-    const [kind, id] = String(node.dataset.liveStatus).split("-");
+    const raw = String(node.dataset.liveStatus);
+    const kind = raw.startsWith("android_tv-") ? "android_tv" : raw.split("-")[0];
+    const id = raw.startsWith("android_tv-") ? raw.slice("android_tv-".length) : raw.split("-")[1];
     if (!kind || !id || kind === "amt" || kind === "pdu") return;
     jobs.set(`${kind}-${id}`, { kind, id, node });
   });
@@ -972,7 +999,7 @@ window.loadOperateStatus = async function () {
     jobs.set(key, { kind: "plug", id: key.slice(5), node: null });
   });
   await Promise.all([...jobs.values()].map(async (job) => {
-    const path = { roku: "rokus", plug: "plugs", ups: "ups", jetkvm: "jetkvm", samsung: "samsung" }[job.kind];
+    const path = { roku: "rokus", plug: "plugs", ups: "ups", jetkvm: "jetkvm", samsung: "samsung", android_tv: "android-tvs" }[job.kind];
     if (!path) return;
     try {
       const data = await api("GET", `/api/v1/${path}/${job.id}/status`);
@@ -980,7 +1007,7 @@ window.loadOperateStatus = async function () {
       if (job.kind === "roku") {
         const mode = data.power_mode || "";
         label = mode === "PowerOn" ? "On" : mode === "DisplayOff" || mode === "Ready" ? "Standby" : mode === "Suspend" || mode === "Headless" ? "Off" : "Unreachable";
-      } else if (job.kind === "samsung") {
+      } else if (job.kind === "samsung" || job.kind === "android_tv") {
         label = data.power_state === "On" ? "On" : data.power_state === "Standby" ? "Standby" : "Off";
       } else if (job.kind === "plug") {
         label = data.on ? "On" : "Off";
@@ -1095,6 +1122,16 @@ function renderPower() {
       <button type="button" class="ghost" data-cap="update_roku" data-fields="device_id,host,name,port,tags" data-id="${item.id}">Edit</button>
       <button type="button" class="danger delete" data-cap="remove_roku" data-fields="" data-id="${item.id}">Delete</button>`,
   })).join("");
+  const androidCards = (state.power.androidTvs || []).map((item) => window.recordCard({
+    kind: "android_tv",
+    id: item.id,
+    name: item.name,
+    meta: `${item.host}:${item.adb_port || 5555} · ${item.transport || "auto"}`,
+    body: tagChips(item.tags),
+    more: `
+      <button type="button" class="ghost" data-cap="update_android_tv" data-fields="adb_port,device_id,host,name,tags,transport" data-id="${item.id}">Edit</button>
+      <button type="button" class="danger delete" data-cap="remove_android_tv" data-fields="" data-id="${item.id}">Delete</button>`,
+  })).join("");
   const samsungCards = (state.power.samsung || []).map((item) => window.recordCard({
     kind: "samsung",
     id: item.id,
@@ -1114,6 +1151,7 @@ function renderPower() {
     ups: state.power.ups.length,
     roku: (state.power.rokus || []).length,
     samsung: (state.power.samsung || []).length,
+    android_tv: (state.power.androidTvs || []).length,
   };
   const typeList = [
     ["pdu", "PDU"],
@@ -1124,6 +1162,7 @@ function renderPower() {
     ["ups", "UPS"],
     ["roku", "Roku"],
     ["samsung", "Samsung"],
+    ["android_tv", "Android TV"],
   ];
   const allowed = ["all", ...typeList.map((item) => item[0])];
   let tab = state.hardwareTab || "all";
@@ -1252,6 +1291,19 @@ function renderPower() {
         </div>
       </form>
       <div class="grid">${samsungCards}</div>
+    </section>
+    <section data-cap="list_android_tvs" data-fields="" id="hw-panel-android_tv" role="tabpanel" aria-labelledby="hw-tab-android_tv" class="${showType("android_tv") ? "" : "hidden"}">
+      <h2>Android TV</h2>
+      <p class="lede">An Android TV or Google TV, including Nvidia Shield. ADB is tried first. The remote protocol is the fallback.</p>
+      <button type="button" class="ghost" data-add-form="android-tv-form">Add Android TV</button>
+      <form id="android-tv-form" class="editor hardware-form hidden">
+        ${hardwareFields("android_tv", null)}
+        <div class="row-actions">
+          <button type="button" class="ghost" data-cap="test_target" data-fields="broadcast,community,confirm,host,insecure_tls,kind,mac,password,plug_kind,port,snmp_version,use_tls,username" data-kind="android_tv">Test</button>
+          <button type="submit" data-cap="add_android_tv" data-fields="adb_port,device_id,host,name,tags,transport">Add Android TV</button>
+        </div>
+      </form>
+      <div class="grid">${androidCards}</div>
     </section>`;
   wireHardwareTabs();
 }
@@ -1367,7 +1419,7 @@ function jetVerb(action) {
 window.handlePowerCap = async function handlePowerCap(button) {
   const cap = button.dataset.cap;
   const id = Number(button.dataset.id);
-  const known = ["scan_results", "add_from_scan", "delete_scan", "clear_scans", "rescan", "list_pdu_outlets", "set_pdu_outlet", "update_pdu_outlet", "refresh_pdu_outlet_names", "pdu_name_diagnostics", "update_pdu", "remove_pdu", "amt_power_state", "amt_power", "update_amt", "remove_amt", "jetkvm_status", "jetkvm_power", "update_jetkvm", "remove_jetkvm", "plug_status", "plug_power", "plug_power_log", "update_plug", "remove_plug", "ups_status", "ups_action", "update_ups", "remove_ups", "roku_status", "roku_power", "update_roku", "remove_roku", "samsung_status", "samsung_power", "samsung_pair", "samsung_key", "update_samsung", "remove_samsung", "list_metrics"];
+  const known = ["scan_results", "add_from_scan", "delete_scan", "clear_scans", "rescan", "list_pdu_outlets", "set_pdu_outlet", "update_pdu_outlet", "refresh_pdu_outlet_names", "pdu_name_diagnostics", "update_pdu", "remove_pdu", "amt_power_state", "amt_power", "update_amt", "remove_amt", "jetkvm_status", "jetkvm_power", "update_jetkvm", "remove_jetkvm", "plug_status", "plug_power", "plug_power_log", "update_plug", "remove_plug", "ups_status", "ups_action", "update_ups", "remove_ups", "roku_status", "roku_power", "update_roku", "remove_roku", "samsung_status", "samsung_power", "samsung_pair", "samsung_key", "update_samsung", "remove_samsung", "update_android_tv", "remove_android_tv", "list_metrics"];
   if (!known.includes(cap)) return false;
   try {
     if (cap === "scan_results") {
@@ -1439,8 +1491,8 @@ window.handlePowerCap = async function handlePowerCap(button) {
       if (state.pduQuietUntil) delete state.pduQuietUntil[button.dataset.pdu];
       if (window.pollStatus) window.pollStatus(true);
       return true;
-    } else if (cap === "remove_pdu" || cap === "remove_amt" || cap === "remove_jetkvm" || cap === "remove_plug" || cap === "remove_ups" || cap === "remove_roku" || cap === "remove_samsung") {
-      const kind = { remove_pdu: "pdu", remove_amt: "amt", remove_jetkvm: "jetkvm", remove_plug: "plug", remove_ups: "ups", remove_roku: "roku", remove_samsung: "samsung" }[cap];
+    } else if (cap === "remove_pdu" || cap === "remove_amt" || cap === "remove_jetkvm" || cap === "remove_plug" || cap === "remove_ups" || cap === "remove_roku" || cap === "remove_samsung" || cap === "remove_android_tv") {
+      const kind = { remove_pdu: "pdu", remove_amt: "amt", remove_jetkvm: "jetkvm", remove_plug: "plug", remove_ups: "ups", remove_roku: "roku", remove_samsung: "samsung", remove_android_tv: "android_tv" }[cap];
       await window.confirmDelete([{ kind, id }], []);
       return true;
     } else if (cap === "amt_power_state") {
@@ -1704,7 +1756,30 @@ document.body.addEventListener("submit", async (event) => {
     }
     return;
   }
-  if (!form || !["pdu-form", "amt-form", "jet-form", "plug-form", "ups-form", "roku-form", "samsung-form", "scan-form", "profile-form"].includes(form.id)) return;
+  if (form && ["android-text-form", "android-launch-form"].includes(form.id)) {
+    event.preventDefault();
+    const dialog = document.getElementById("android-remote");
+    const id = dialog ? Number(dialog.dataset.tvId) : 0;
+    try {
+      if (form.id === "android-text-form") {
+        await api("POST", `/api/v1/android-tvs/${id}/text`, { text: (form.elements.text && form.elements.text.value) || "" });
+        showBanner("Text sent");
+      } else {
+        await api("POST", `/api/v1/android-tvs/${id}/launch`, { app: (form.elements.app && form.elements.app.value) || "" });
+        showBanner("App launched");
+        await window.pollAndroidRemote();
+      }
+    } catch (error) {
+      showBanner(error.message, true, error.existing);
+    }
+    return;
+  }
+  if (form && form.id === "android-remote-form") {
+    const dialog = document.getElementById("android-remote");
+    if (dialog && dialog.open) dialog.close();
+    return;
+  }
+  if (!form || !["pdu-form", "amt-form", "jet-form", "plug-form", "ups-form", "roku-form", "samsung-form", "android-tv-form", "scan-form", "profile-form"].includes(form.id)) return;
   const data = Object.fromEntries(new FormData(form).entries());
   try {
     if (form.id === "scan-form") {
@@ -1727,6 +1802,8 @@ document.body.addEventListener("submit", async (event) => {
       await api("POST", "/api/v1/rokus", payloadFrom(form));
     } else if (form.id === "samsung-form") {
       await api("POST", "/api/v1/samsung", payloadFrom(form));
+    } else if (form.id === "android-tv-form") {
+      await api("POST", "/api/v1/android-tvs", payloadFrom(form));
     }
     if (form.id !== "scan-form") {
       await refreshPower();
@@ -1836,6 +1913,19 @@ window.CONTROL_HANDLERS = {
   samsung_power(el) { return window.handlePowerCap(el); },
   samsung_pair(el) { return window.handlePowerCap(el); },
   samsung_key(el) { return window.handlePowerCap(el); },
+  list_android_tvs() { return show("power"); },
+  add_android_tv() { return show("power"); },
+  update_android_tv(el) { return window.handlePowerCap(el); },
+  remove_android_tv(el) { return window.handlePowerCap(el); },
+  android_tv_status(el) { return window.handleAndroidRemote(el); },
+  android_tv_power(el) { return window.handleAndroidRemote(el); },
+  android_tv_pair(el) { return window.handleAndroidRemote(el); },
+  android_tv_remote_pair(el) { return window.handleAndroidRemote(el); },
+  android_tv_key(el) { return window.handleAndroidRemote(el); },
+  android_tv_text(el) { return window.handleAndroidRemote(el); },
+  android_tv_launch(el) { return window.handleAndroidRemote(el); },
+  android_tv_apps(el) { return window.handleAndroidRemote(el); },
+  android_tv_device_info(el) { return window.handleAndroidRemote(el); },
   list_tags() {},
   tag_action(el) { return window.runTagAction(el); },
   list_salvos() { return refreshDevices().then(() => { if (state.page === "salvos") render(); }); },
@@ -2134,6 +2224,200 @@ window.handleRokuRemote = async function (button) {
     } catch (_error) {
       /* capture is best-effort; release still listens on the window */
     }
+    hold = {
+      button,
+      pointerId: event.pointerId,
+      down: false,
+      releasing: false,
+      downPromise: null,
+      timer: setTimeout(() => {
+        if (!hold || hold.button !== button || hold.releasing) return;
+        hold.down = true;
+        button.dataset.held = "1";
+        hold.downPromise = sendHold(button, "down");
+        hold.downPromise.catch((error) => showBanner(error.message, true, error.existing));
+      }, 350),
+    };
+  });
+  const onPointerRelease = (event) => {
+    if (!hold) return;
+    if (event && event.pointerId != null && hold.pointerId != null && event.pointerId !== hold.pointerId) return;
+    releaseHold();
+  };
+  dialog.addEventListener("pointerup", onPointerRelease);
+  dialog.addEventListener("pointercancel", onPointerRelease);
+  dialog.addEventListener("lostpointercapture", onPointerRelease);
+  dialog.addEventListener("pointerleave", (event) => {
+    const button = event.target.closest && event.target.closest("button[data-hold='1']");
+    if (button && hold && hold.button === button) releaseHold();
+  });
+  window.addEventListener("pointerup", onPointerRelease);
+  window.addEventListener("pointercancel", onPointerRelease);
+  window.addEventListener("blur", () => { releaseHold(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) releaseHold();
+  });
+})();
+
+window.handleAndroidRemote = async function (button) {
+  const cap = button.dataset.cap;
+  const id = Number(button.dataset.id || 0);
+  if (cap === "android_tv_apps" && button.dataset.androidRemote === "1") {
+    await window.openAndroidRemote(id);
+    return;
+  }
+  if (cap === "android_tv_status") {
+    const data = await api("GET", `/api/v1/android-tvs/${id}/status`);
+    showBanner(`${data.name || "Android TV"} is ${data.power_state || "unknown"}`);
+    return;
+  }
+  if (cap === "android_tv_power") {
+    const action = button.dataset.action;
+    const name = hardwareName("android_tv", id, "Android TV");
+    if (action === "off" && !window.confirm(`Turn off ${name}?`)) return;
+    const data = await api("POST", `/api/v1/android-tvs/${id}/power`, { action, confirm: action === "off" });
+    showBanner(`${data.name || name} is ${data.power_state || action}`);
+    return;
+  }
+  if (cap === "android_tv_pair") {
+    showBanner("Accept Allow on the TV.");
+    await api("POST", `/api/v1/android-tvs/${id}/pair`);
+    showBanner("ADB paired.");
+    return;
+  }
+  if (cap === "android_tv_remote_pair") {
+    const form = button.closest("form");
+    const code = form && form.elements.remote_code ? form.elements.remote_code.value.trim() : "";
+    if (!code) {
+      await api("POST", `/api/v1/android-tvs/${id}/remote-pair`, {});
+      showBanner("Enter the code shown on the TV.");
+      return;
+    }
+    await api("POST", `/api/v1/android-tvs/${id}/remote-pair`, { code });
+    showBanner("Remote paired.");
+    return;
+  }
+  if (cap === "android_tv_device_info") {
+    const data = await api("GET", `/api/v1/android-tvs/${id}/device-info`);
+    showBanner(`${data.manufacturer || ""} ${data.model || ""} ${data.android_version || ""}`.trim());
+    return;
+  }
+  const dialog = document.getElementById("android-remote");
+  const tvId = Number(button.dataset.id || (dialog && dialog.dataset.tvId) || 0);
+  if (!tvId) {
+    showBanner("Open an Android TV remote first.", true);
+    return;
+  }
+  if (cap === "android_tv_key") {
+    if (button.dataset.held === "1") {
+      delete button.dataset.held;
+      return;
+    }
+    const key = button.dataset.key;
+    const confirm = key === "Sleep";
+    if (confirm && !window.confirm("Sleep can turn the Android TV off. Confirm?")) return;
+    await api("POST", `/api/v1/android-tvs/${tvId}/key`, { key, event: "press", delay_ms: 80, confirm });
+    showBanner(`Sent ${key}`);
+    await window.pollAndroidRemote();
+    return;
+  }
+  if (cap === "android_tv_launch") {
+    await api("POST", `/api/v1/android-tvs/${tvId}/launch`, { app: button.dataset.appId });
+    showBanner("App launched");
+    await window.pollAndroidRemote();
+    return;
+  }
+  if (cap === "android_tv_apps") {
+    await fillAndroidApps(tvId);
+  }
+};
+
+async function fillAndroidApps(id) {
+  const box = document.getElementById("android-apps");
+  if (!box) return;
+  try {
+    const data = await api("GET", `/api/v1/android-tvs/${id}/apps`);
+    const apps = data.apps || [];
+    const signature = apps.map((item) => `${item.id}:${item.name || ""}`).join(",");
+    if (box.dataset.signature === signature && box.childElementCount) return;
+    box.dataset.signature = signature;
+    box.innerHTML = apps.map((item) => `
+      <button type="button" class="roku-app" data-cap="android_tv_launch" data-fields="app" data-id="${id}" data-app-id="${escapeHtml(item.id)}">
+        <span class="roku-fallback" aria-hidden="true">${escapeHtml((item.name || item.id).slice(0, 1))}</span>
+        <span>${escapeHtml(item.name || item.id)}</span>
+      </button>`).join("") || `<p class="sub">No apps were listed. Launch by package name.</p>`;
+  } catch (error) {
+    box.innerHTML = `<p class="sub">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+window.openAndroidRemote = async function (id) {
+  const dialog = document.getElementById("android-remote");
+  if (!dialog) return;
+  dialog.dataset.tvId = String(id);
+  const title = document.getElementById("android-remote-title");
+  if (title) title.textContent = `${hardwareName("android_tv", id, "Android TV")} remote`;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+  await fillAndroidApps(id);
+  await window.pollAndroidRemote();
+};
+
+window.pollAndroidRemote = async function () {
+  const dialog = document.getElementById("android-remote");
+  if (!dialog || !dialog.open) return;
+  const id = Number(dialog.dataset.tvId || 0);
+  if (!id) return;
+  try {
+    const data = await api("GET", `/api/v1/android-tvs/${id}/status`);
+    const node = document.getElementById("android-now");
+    if (node) node.textContent = `${data.app || "Home"} · ${data.power_state || "unknown"}`;
+  } catch (_error) {
+    /* a remote poll leaves the open drawer where the operator left it */
+  }
+};
+
+(function bindAndroidHold() {
+  const dialog = document.getElementById("android-remote");
+  if (!dialog) return;
+  let hold = null;
+  const sendHold = async (button, eventName) => {
+    const id = Number(dialog.dataset.tvId || 0);
+    if (!id || !button.dataset.key) return;
+    await api("POST", `/api/v1/android-tvs/${id}/key`, { key: button.dataset.key, event: eventName, delay_ms: 80, confirm: false });
+  };
+  const releaseHold = async () => {
+    if (!hold || hold.releasing) return;
+    const current = hold;
+    current.releasing = true;
+    clearTimeout(current.timer);
+    if (!current.down) {
+      hold = null;
+      return;
+    }
+    current.button.dataset.held = "1";
+    current.button.blur();
+    try {
+      if (current.downPromise) {
+        try { await current.downPromise; } catch (_error) { /* keyup still runs */ }
+      }
+      try {
+        await sendHold(current.button, "up");
+      } catch (_first) {
+        await sendHold(current.button, "up");
+      }
+      await window.pollAndroidRemote();
+    } catch (error) {
+      showBanner(error.message, true, error.existing);
+    } finally {
+      if (hold === current) hold = null;
+    }
+  };
+  dialog.addEventListener("pointerdown", (event) => {
+    const button = event.target.closest("button[data-hold='1']");
+    if (!button) return;
+    if (hold) releaseHold();
+    try { button.setPointerCapture(event.pointerId); } catch (_error) { /* release still listens on the window */ }
     hold = {
       button,
       pointerId: event.pointerId,
