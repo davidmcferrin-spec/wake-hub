@@ -546,3 +546,28 @@ def test_mixed_tag_skips_targets_the_step_does_not_apply_to(client, monkeypatch)
     assert "roku-launch" not in seen
     assert "roku-key" not in seen
     assert roku["id"] and tv["id"]
+
+
+def test_empty_tag_launch_is_skipped_and_the_salvo_continues(client, monkeypatch):
+    lamp = client.post("/api/v1/plugs", json={"name": "Lamp", "kind": "shelly", "host": "10.9.7.50"}).json()
+    created = client.post(
+        "/api/v1/salvos",
+        json={
+            "name": "Empty tag",
+            "on_error": "stop",
+            "steps": [
+                {"target_kind": "tag", "tags": ["#Nobody"], "action": "launch", "app_id": "12", "delay_seconds": 0},
+                {"target_kind": "plug", "target_id": lamp["id"], "action": "off", "delay_seconds": 0},
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    seen = []
+    monkeypatch.setattr("wakehub.power.plug_power", lambda *args, **kwargs: seen.append("plug"))
+    ran = client.post(f"/api/v1/salvos/{created.json()['slug']}/run", json={"confirm": True, "dry_run": False})
+    assert ran.status_code == 200, ran.text
+    body = ran.json()
+    assert body["stopped"] is False
+    assert body["results"][0]["detail"] == "skipped: no tagged devices"
+    assert body["results"][0]["ok"] is True
+    assert seen == ["plug"]

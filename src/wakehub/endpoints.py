@@ -1314,12 +1314,16 @@ def update_android_tv(hub: Hub, tv_id: int, payload: dict[str, Any]) -> dict[str
 
 def remove_android_tv(hub: Hub, tv_id: int) -> None:
     _row(hub, "android_tv", tv_id)
-    from wakehub.power import drop_android_session
+    from wakehub.clients.android_remote import drop_pairing
+    from wakehub.clients.android_tv import device_lock
+    from wakehub.power import _drop_android_session
     from wakehub.removal import detach
 
-    drop_android_session(hub, tv_id)
-    detach(hub, "android_tv", tv_id)
-    hub.write("DELETE FROM android_tvs WHERE id = ?", (tv_id,))
+    with device_lock(tv_id):
+        _drop_android_session(hub, tv_id)
+        drop_pairing(tv_id)
+        detach(hub, "android_tv", tv_id)
+        hub.write("DELETE FROM android_tvs WHERE id = ?", (tv_id,))
 
 
 def mark_android_remote_paired(hub: Hub, tv_id: int) -> None:

@@ -115,6 +115,19 @@ def run_salvo(hub: Hub, salvo: str, *, confirm: bool, dry_run: bool, source: str
             time.sleep(step["delay_seconds"])
         rows: list[dict[str, Any]] = []
         targets = step["targets"]
+        if step.get("target_kind") == "tag" and step["action"] in {"launch", "key"} and not targets:
+            rows.append(
+                {
+                    "kind": "tag",
+                    "id": 0,
+                    "name": "tag",
+                    "ok": True,
+                    "skipped": True,
+                    "detail": "skipped: no tagged devices",
+                }
+            )
+            steps.append({**_step_view(step), "targets": rows})
+            continue
         if step.get("target_kind") == "tag" and step["action"] in {"launch", "key"}:
             if not any(_step_applies(step, item) for item in targets):
                 reason = "no tagged target accepts this launch or key"
