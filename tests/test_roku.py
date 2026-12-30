@@ -317,6 +317,14 @@ def test_text_entry_stops_when_the_time_budget_runs_out(monkeypatch):
     client.close()
 
 
+def _timeout_values(timeout):
+    if timeout is None:
+        return []
+    if isinstance(timeout, dict):
+        return [float(item) for item in timeout.values() if item is not None]
+    return [float(timeout)]
+
+
 def test_key_sends_use_a_short_timeout(monkeypatch):
     monkeypatch.undo()
     seen = []
@@ -327,10 +335,30 @@ def test_key_sends_use_a_short_timeout(monkeypatch):
 
     client = _client(handler)
     client.send_key("Home")
-    timeout = seen[0]
-    values = timeout.values() if isinstance(timeout, dict) else [timeout]
-    assert timeout is not None
-    assert max(float(item) for item in values if item is not None) <= 1.5
+    values = _timeout_values(seen[0])
+    assert values
+    assert max(values) <= 1.5
+    client.close()
+
+
+def test_non_key_request_keeps_the_default_timeout(monkeypatch):
+    monkeypatch.undo()
+    seen = []
+
+    def handler(request):
+        seen.append((request.url.path, request.extensions.get("timeout")))
+        if request.url.path == "/query/apps":
+            return httpx.Response(200, text=APPS)
+        return httpx.Response(200, text="")
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), timeout=4)
+    client = RokuClient("10.1.1.8", http=http)
+    client.apps()
+    path, timeout = seen[0]
+    assert path == "/query/apps"
+    values = _timeout_values(timeout)
+    assert values
+    assert max(values) == 4
     client.close()
 
 
@@ -425,6 +453,10 @@ def test_roku_rest_and_mcp_cover_the_new_actions(client, hub, monkeypatch):
     assert info["software_version"] == "14.1.4"
     refused = client.post(f"/api/v1/rokus/{roku_id}/key", json={"key": "Nope"})
     assert refused.status_code == 400
+    bool_delay = client.post(f"/api/v1/rokus/{roku_id}/key", json={"key": "Home", "delay_ms": True})
+    assert bool_delay.status_code == 422
+    bool_text = client.post(f"/api/v1/rokus/{roku_id}/text", json={"text": "Hi", "delay_ms": False})
+    assert bool_text.status_code == 422
     from wakehub.mcp_server import build_server
     import asyncio
 

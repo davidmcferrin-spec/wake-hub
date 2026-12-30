@@ -3,7 +3,7 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from wakehub.api import require_bearer, request_source
 from wakehub.endpoints import (
@@ -300,6 +300,12 @@ class RokuPowerIn(BaseModel):
     confirm: bool = False
 
 
+def _reject_bool_delay(value: object) -> object:
+    if isinstance(value, bool):
+        raise ValueError("delay_ms must be a number of milliseconds")
+    return value
+
+
 class RokuKeyIn(BaseModel):
     key: str | None = None
     keys: list[str] | None = None
@@ -307,10 +313,20 @@ class RokuKeyIn(BaseModel):
     delay_ms: int = 80
     confirm: bool = False
 
+    @field_validator("delay_ms", mode="before")
+    @classmethod
+    def delay_not_bool(cls, value: object) -> object:
+        return _reject_bool_delay(value)
+
 
 class RokuTextIn(BaseModel):
     text: str
     delay_ms: int = 40
+
+    @field_validator("delay_ms", mode="before")
+    @classmethod
+    def delay_not_bool(cls, value: object) -> object:
+        return _reject_bool_delay(value)
 
 
 class RokuLaunchIn(BaseModel):

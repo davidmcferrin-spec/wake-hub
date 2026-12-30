@@ -522,7 +522,11 @@ class RokuClient:
 
     def _request(self, method: str, path: str, *, timeout: float | None = None) -> httpx.Response:
         try:
-            response = self._http.request(method, self._base + path, timeout=timeout)
+            # timeout=None disables httpx's client default, so only pass a timeout when one is set.
+            if timeout is None:
+                response = self._http.request(method, self._base + path)
+            else:
+                response = self._http.request(method, self._base + path, timeout=timeout)
         except httpx.HTTPError as exc:
             raise UpstreamError(f"Roku request failed: {exc}") from exc
         if response.status_code in {401, 403}:

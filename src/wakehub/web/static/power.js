@@ -2092,38 +2092,79 @@ window.handleRokuRemote = async function (button) {
     if (!id || !button.dataset.key) return;
     await api("POST", `/api/v1/rokus/${id}/key`, { key: button.dataset.key, event: eventName, delay_ms: 80, confirm: false });
   };
-  const endHold = async () => {
-    if (!hold) return;
+  const releaseHold = async () => {
+    if (!hold || hold.releasing) return;
     const current = hold;
-    hold = null;
+    current.releasing = true;
     clearTimeout(current.timer);
-    if (current.down) {
-      current.button.dataset.held = "1";
+    if (!current.down) {
+      hold = null;
+      return;
+    }
+    current.button.dataset.held = "1";
+    current.button.blur();
+    current.button.disabled = false;
+    current.button.removeAttribute("aria-busy");
+    try {
+      if (current.downPromise) {
+        try {
+          await current.downPromise;
+        } catch (_error) {
+          /* keyup still runs so a failed keydown cannot leave the key stuck */
+        }
+      }
       try {
         await sendHold(current.button, "up");
-        await window.pollRokuRemote();
-      } catch (error) {
-        showBanner(error.message, true, error.existing);
+      } catch (_first) {
+        await sendHold(current.button, "up");
       }
+      await window.pollRokuRemote();
+    } catch (error) {
+      showBanner(error.message, true, error.existing);
+    } finally {
+      if (hold === current) hold = null;
     }
   };
   dialog.addEventListener("pointerdown", (event) => {
     const button = event.target.closest("button[data-hold='1']");
     if (!button) return;
+    if (hold) releaseHold();
+    try {
+      button.setPointerCapture(event.pointerId);
+    } catch (_error) {
+      /* capture is best-effort; release still listens on the window */
+    }
     hold = {
       button,
+      pointerId: event.pointerId,
       down: false,
+      releasing: false,
+      downPromise: null,
       timer: setTimeout(() => {
-        if (!hold || hold.button !== button) return;
+        if (!hold || hold.button !== button || hold.releasing) return;
         hold.down = true;
         button.dataset.held = "1";
-        sendHold(button, "down").catch((error) => showBanner(error.message, true, error.existing));
+        hold.downPromise = sendHold(button, "down");
+        hold.downPromise.catch((error) => showBanner(error.message, true, error.existing));
       }, 350),
     };
   });
-  dialog.addEventListener("pointerup", () => { endHold(); });
-  dialog.addEventListener("pointercancel", () => { endHold(); });
+  const onPointerRelease = (event) => {
+    if (!hold) return;
+    if (event && event.pointerId != null && hold.pointerId != null && event.pointerId !== hold.pointerId) return;
+    releaseHold();
+  };
+  dialog.addEventListener("pointerup", onPointerRelease);
+  dialog.addEventListener("pointercancel", onPointerRelease);
+  dialog.addEventListener("lostpointercapture", onPointerRelease);
   dialog.addEventListener("pointerleave", (event) => {
-    if (event.target === dialog) endHold();
+    const button = event.target.closest && event.target.closest("button[data-hold='1']");
+    if (button && hold && hold.button === button) releaseHold();
+  });
+  window.addEventListener("pointerup", onPointerRelease);
+  window.addEventListener("pointercancel", onPointerRelease);
+  window.addEventListener("blur", () => { releaseHold(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) releaseHold();
   });
 })();
