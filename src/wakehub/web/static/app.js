@@ -954,7 +954,7 @@ function renderDevices() {
           <h3>Linked outlets</h3>
           ${deviceLinks(device) || `<p class="sub">No outlet is linked.</p>`}
           <div class="row-actions">
-            <button type="button" class="sr-only" data-cap="wake_device" data-fields="method,timeout" data-id="${device.id}">Send magic packet</button>
+            <button type="button" class="ghost" data-cap="wake_device" data-fields="method,timeout" data-id="${device.id}">Send magic packet</button>
             <button type="button" class="ghost" data-cap="device_status" data-fields="" data-id="${device.id}">Status</button>
             <button type="button" class="ghost" data-cap="device_metrics" data-fields="limit" data-id="${device.id}">Metrics</button>
             <button type="button" class="ghost" data-cap="set_device_enabled" data-fields="enabled" data-id="${device.id}" data-enabled="${device.enabled ? "0" : "1"}">${device.enabled ? "Disable" : "Enable"}</button>
@@ -1192,8 +1192,8 @@ function renderSettings() {
       <label class="check"><input type="checkbox" name="clear_ui_password"> Remove the sign-in password</label>
       <div class="row-actions">
         <button type="submit" data-cap="update_settings" data-fields="alert_delay_seconds,alert_stale_seconds,alert_webhook_url,clear_ui_password,cors_origins,default_wake_timeout,metrics_poll_seconds,metrics_retention_days,power_fine_days,power_fine_minutes,power_rollup_hours,scan_keep,scan_keep_days,session_days,temperature_unit,ui_password">Save settings</button>
-        <button type="button" class="sr-only" data-cap="list_alerts" data-fields="">Alerts</button>
-        <button type="button" class="sr-only" data-cap="list_alert_history" data-fields="limit">Alert history</button>
+        <button type="button" class="ghost" data-cap="list_alerts" data-fields="">Alerts</button>
+        <button type="button" class="ghost" data-cap="list_alert_history" data-fields="limit">Alert history</button>
         <button type="button" class="ghost" data-cap="ui_logout" data-fields="">Sign out</button>
       </div>
     </form>`;

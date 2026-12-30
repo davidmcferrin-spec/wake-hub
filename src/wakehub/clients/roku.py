@@ -56,7 +56,11 @@ SEARCH_TYPES = frozenset({"movie", "tv-show", "person", "channel", "game"})
 ICON_MAX_BYTES = 262144
 KEY_SEQUENCE_MAX = 16
 TEXT_MAX = 200
+TEXT_DELAY_MAX_MS = 100
+TEXT_BUDGET_S = 18
+KEY_TIMEOUT_S = 1.5
 INPUT_PARAM_MAX = 16
+ICON_TYPES = frozenset({"image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp"})
 _LOCATION = re.compile(r"https?://([^/:\s]+):(\d+)")
 _APP_ID = re.compile(r"^(?:dev|[0-9]{1,16})$")
 _CONTENT_ID = re.compile(r"^[A-Za-z0-9._:~-]{1,255}$")
@@ -403,7 +407,7 @@ class RokuClient:
         action = KEY_EVENTS.get(str(event or "press"))
         if action is None:
             raise WakeHubError("Roku key event must be press, down, or up")
-        self._request("POST", f"/{action}/{key_path(key)}")
+        self._request("POST", f"/{action}/{key_path(key)}", timeout=KEY_TIMEOUT_S)
 
     def send_keys(self, keys: list[str], *, event: str = "press", delay_ms: int = 80) -> list[str]:
         if not keys:
@@ -421,11 +425,17 @@ class RokuClient:
 
     def send_text(self, text: str, *, delay_ms: int = 40) -> str:
         cleaned = require_text(text)
-        delay = _delay_ms(delay_ms, default=40)
+        delay = _delay_ms(delay_ms, default=40, maximum=TEXT_DELAY_MAX_MS)
+        deadline = time.monotonic() + TEXT_BUDGET_S
         for index, char in enumerate(cleaned):
+            if time.monotonic() >= deadline:
+                raise WakeHubError("Roku text entry ran out of time")
             self.send_key("Lit_" + char, event="press")
             if index + 1 < len(cleaned) and delay:
-                time.sleep(delay / 1000)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise WakeHubError("Roku text entry ran out of time")
+                time.sleep(min(delay / 1000, remaining))
         return cleaned
 
     def launch(self, app_id: str, *, content_id: str | None = None, media_type: str | None = None) -> None:
@@ -463,13 +473,28 @@ class RokuClient:
 
     def icon(self, app_id: str) -> dict[str, Any]:
         checked = require_app_id(app_id)
-        response = self._request("GET", f"/query/icon/{checked}", limit=ICON_MAX_BYTES)
-        kind = (response.headers.get("content-type") or "application/octet-stream").split(";", 1)[0].strip().lower()
-        if kind not in {"image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp"}:
-            raise UpstreamError("Roku icon was not an image")
-        body = response.content
-        if len(body) > ICON_MAX_BYTES:
-            raise UpstreamError("Roku icon was larger than the size cap")
+        try:
+            with self._http.stream("GET", self._base + f"/query/icon/{checked}") as response:
+                if response.status_code in {401, 403}:
+                    raise UpstreamError(_LIMITED if self._control_limited() else _MOBILE)
+                if response.status_code >= 400:
+                    raise UpstreamError(f"Roku HTTP {response.status_code}")
+                kind = (response.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                if kind not in ICON_TYPES:
+                    raise UpstreamError("Roku icon was not an image")
+                length = response.headers.get("content-length")
+                if length and length.isdigit() and int(length) > ICON_MAX_BYTES:
+                    raise UpstreamError("Roku icon was larger than the size cap")
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in response.iter_bytes():
+                    total += len(chunk)
+                    if total > ICON_MAX_BYTES:
+                        raise UpstreamError("Roku icon was larger than the size cap")
+                    chunks.append(chunk)
+        except httpx.HTTPError as exc:
+            raise UpstreamError(f"Roku request failed: {exc}") from exc
+        body = b"".join(chunks)
         return {
             "app_id": checked,
             "content_type": "image/jpeg" if kind == "image/jpg" else kind,
@@ -495,21 +520,15 @@ class RokuClient:
                 raise
         return {"channels": channels, "active": active}
 
-    def _request(self, method: str, path: str, *, limit: int | None = None) -> httpx.Response:
+    def _request(self, method: str, path: str, *, timeout: float | None = None) -> httpx.Response:
         try:
-            response = self._http.request(method, self._base + path)
+            response = self._http.request(method, self._base + path, timeout=timeout)
         except httpx.HTTPError as exc:
             raise UpstreamError(f"Roku request failed: {exc}") from exc
         if response.status_code in {401, 403}:
             raise UpstreamError(_LIMITED if self._control_limited() else _MOBILE)
         if response.status_code >= 400:
             raise UpstreamError(f"Roku HTTP {response.status_code}")
-        if limit is not None:
-            length = response.headers.get("content-length")
-            if length and length.isdigit() and int(length) > limit:
-                raise UpstreamError("Roku icon was larger than the size cap")
-            if len(response.content) > limit:
-                raise UpstreamError("Roku icon was larger than the size cap")
         return response
 
     def _control_limited(self) -> bool:
@@ -558,13 +577,15 @@ def _channel(node: ET.Element) -> dict[str, str]:
     }
 
 
-def _delay_ms(value: object, default: int = 80) -> int:
+def _delay_ms(value: object, default: int = 80, maximum: int = 400) -> int:
     if value in (None, ""):
         return default
+    if isinstance(value, bool):
+        raise WakeHubError("Roku key delay must be a number of milliseconds")
     try:
         delay = int(value)
     except (TypeError, ValueError) as exc:
         raise WakeHubError("Roku key delay must be a number of milliseconds") from exc
-    if delay < 0 or delay > 400:
-        raise WakeHubError("Roku key delay must be between 0 and 400 milliseconds")
+    if delay < 0 or delay > maximum:
+        raise WakeHubError(f"Roku key delay must be between 0 and {maximum} milliseconds")
     return delay

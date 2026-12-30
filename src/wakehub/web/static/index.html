@@ -43,7 +43,7 @@
         </div>
       </div>
       <nav>
-        <button type="button" data-page="devices" data-cap="list_devices">Devices</button>
+        <button type="button" data-page="devices" data-cap="list_devices" data-fields="q,tag,tags">Devices</button>
         <button type="button" data-page="scan" data-cap="list_scans" data-fields="">Scan</button>
         <button type="button" data-page="power" data-cap="list_pdus">Hardware</button>
         <button type="button" data-page="salvos" data-cap="list_salvos" data-fields="">Salvos</button>
@@ -104,47 +104,53 @@
     </form>
     <p id="roku-now" class="sub">Now playing will show here.</p>
     <div class="roku-pad" role="group" aria-label="Direction pad">
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Home">Home</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Up">Up</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Info">Info</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Left">Left</button>
-      <button type="button" class="primary" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Select">OK</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Right">Right</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Back">Back</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Down">Down</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="InstantReplay">Replay</button>
+      <button type="button" data-hold="1" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Home">Home</button>
+      <button type="button" data-hold="1" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Up">Up</button>
+      <button type="button" data-hold="1" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Info">Info</button>
+      <button type="button" data-hold="1" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Left">Left</button>
+      <button type="button" class="primary" data-hold="1" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Select">OK</button>
+      <button type="button" data-hold="1" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Right">Right</button>
+      <button type="button" data-hold="1" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Back">Back</button>
+      <button type="button" data-hold="1" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Down">Down</button>
+      <button type="button" data-hold="1" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="InstantReplay">Replay</button>
     </div>
     <div class="roku-row" role="group" aria-label="Playback">
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Rev">Rewind</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Play">Play</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Fwd">Forward</button>
+      <button type="button" data-hold="1" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Rev">Rewind</button>
+      <button type="button" data-hold="1" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Play">Play</button>
+      <button type="button" data-hold="1" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Fwd">Forward</button>
     </div>
     <div class="roku-row" role="group" aria-label="Volume">
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="VolumeDown">Vol -</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="VolumeMute">Mute</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="VolumeUp">Vol +</button>
+      <button type="button" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="VolumeDown">Vol -</button>
+      <button type="button" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="VolumeMute">Mute</button>
+      <button type="button" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="VolumeUp">Vol +</button>
     </div>
     <div class="roku-row roku-inputs" role="group" aria-label="Inputs">
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="InputTuner">Antenna</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="InputHDMI1">HDMI 1</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="InputHDMI2">HDMI 2</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="InputHDMI3">HDMI 3</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="InputHDMI4">HDMI 4</button>
-      <button type="button" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="InputAV1">AV</button>
+      <button type="button" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="InputTuner">Antenna</button>
+      <button type="button" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="InputHDMI1">HDMI 1</button>
+      <button type="button" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="InputHDMI2">HDMI 2</button>
+      <button type="button" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="InputHDMI3">HDMI 3</button>
+      <button type="button" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="InputHDMI4">HDMI 4</button>
+      <button type="button" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="InputAV1">AV</button>
     </div>
     <div class="roku-row" role="group" aria-label="Channel and extras">
-      <button type="button" class="ghost" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="ChannelUp">Ch +</button>
-      <button type="button" class="ghost" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="ChannelDown">Ch -</button>
-      <button type="button" class="ghost" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="FindRemote">Find remote</button>
-      <button type="button" class="ghost" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Search">Search</button>
+      <button type="button" class="ghost" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="ChannelUp">Ch +</button>
+      <button type="button" class="ghost" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="ChannelDown">Ch -</button>
+      <button type="button" class="ghost" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="FindRemote">Find remote</button>
+      <button type="button" class="ghost" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Search">Search</button>
       <button type="button" class="ghost" data-cap="roku_channels" data-fields="">Channels</button>
+    </div>
+    <div class="roku-row" role="group" aria-label="Now playing">
+      <button type="button" class="ghost" data-cap="roku_active_app" data-fields="">Active app</button>
+      <button type="button" class="ghost" data-cap="roku_media" data-fields="">Media</button>
+      <button type="button" class="ghost" data-cap="roku_device_info" data-fields="">Device info</button>
+      <button type="button" class="ghost" data-cap="roku_apps" data-fields="">Refresh apps</button>
     </div>
     <form id="roku-text-form" class="roku-type">
       <label>Type <input id="roku-text" name="text" maxlength="200" aria-label="Text for the Roku keyboard"></label>
       <div class="roku-row">
         <button type="submit" data-cap="roku_text" data-fields="delay_ms,text">Send text</button>
-        <button type="button" class="ghost" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Backspace">Backspace</button>
-        <button type="button" class="ghost" data-cap="roku_key" data-fields="delay_ms,event,key,keys" data-key="Enter">Enter</button>
+        <button type="button" class="ghost" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Backspace">Backspace</button>
+        <button type="button" class="ghost" data-cap="roku_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Enter">Enter</button>
       </div>
     </form>
     <form id="roku-search-form" class="roku-type">
@@ -155,14 +161,30 @@
       <label>Install app <input id="roku-install" name="app_id" aria-label="App id to install"></label>
       <button type="submit" data-cap="roku_install" data-fields="app_id">Install</button>
     </form>
+    <form id="roku-input-form" class="roku-type">
+      <p class="sub">Send input to the running app</p>
+      <div class="roku-input-row">
+        <label>Name <input name="input_name" aria-label="Input name"></label>
+        <label>Value <input name="input_value" aria-label="Input value"></label>
+      </div>
+      <div class="roku-input-row">
+        <label>Name <input name="input_name" aria-label="Second input name"></label>
+        <label>Value <input name="input_value" aria-label="Second input value"></label>
+      </div>
+      <button type="submit" data-cap="roku_input" data-fields="params">Send input</button>
+    </form>
+    <form id="roku-launch-form" class="roku-type">
+      <label>Launch app <input id="roku-launch-id" name="app_id" aria-label="App id to launch"></label>
+      <label>Content <input name="content_id" aria-label="Content id"></label>
+      <label>Media type <input name="media_type" aria-label="Media type"></label>
+      <button type="submit" data-cap="roku_launch" data-fields="app_id,content_id,media_type">Launch</button>
+    </form>
+    <form id="roku-icon-form" class="roku-type">
+      <label>App icon <input id="roku-icon-id" name="app_id" aria-label="App id for icon"></label>
+      <button type="submit" data-cap="roku_icon" data-fields="app_id">Show icon</button>
+    </form>
+    <p id="roku-icon-preview" class="sub hidden"></p>
     <div id="roku-apps" class="roku-apps"></div>
-    <button type="button" class="sr-only" data-cap="roku_launch" data-fields="app_id,content_id,media_type">Launch app</button>
-    <button type="button" class="sr-only" data-cap="roku_input" data-fields="params">Send input</button>
-    <button type="button" class="sr-only" data-cap="roku_icon" data-fields="app_id">App icon</button>
-    <button type="button" class="sr-only" data-cap="roku_media" data-fields="">Media</button>
-    <button type="button" class="sr-only" data-cap="roku_active_app" data-fields="">Active app</button>
-    <button type="button" class="sr-only" data-cap="roku_device_info" data-fields="">Device info</button>
-    <button type="button" class="sr-only" data-cap="roku_apps" data-fields="">Apps</button>
   </dialog>
   <script src="/static/app.js"></script>
   <script src="/static/power.js"></script>

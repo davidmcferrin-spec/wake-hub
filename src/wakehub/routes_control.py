@@ -305,6 +305,7 @@ class RokuKeyIn(BaseModel):
     keys: list[str] | None = None
     event: str = "press"
     delay_ms: int = 80
+    confirm: bool = False
 
 
 class RokuTextIn(BaseModel):
@@ -722,6 +723,7 @@ def control_router() -> APIRouter:
             keys=body.keys,
             event=body.event,
             delay_ms=body.delay_ms,
+            confirm=body.confirm,
             source=request_source(request),
         )
 

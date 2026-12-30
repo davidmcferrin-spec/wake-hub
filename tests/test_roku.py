@@ -17,7 +17,7 @@ from wakehub.errors import UpstreamError, WakeHubError
 
 DEVICE_INFO = """
 <device-info>
-  <udn>015e5108-9000-1046-8035-b0a737964dfb</udn>
+  <udn>7c2e1a90-4b11-4d2a-9f08-02aa00bb0001</udn>
   <serial-number>YN00TEST01</serial-number>
   <device-id>YN00TEST01</device-id>
   <vendor-name>Roku</vendor-name>
@@ -26,8 +26,8 @@ DEVICE_INFO = """
   <model-region>US</model-region>
   <ui-resolution>1080p</ui-resolution>
   <supports-ethernet>true</supports-ethernet>
-  <wifi-mac>b0:a7:37:96:4d:fb</wifi-mac>
-  <ethernet-mac>b0:a7:37:96:4d:fa</ethernet-mac>
+  <wifi-mac>02:00:00:00:00:02</wifi-mac>
+  <ethernet-mac>02:00:00:00:00:01</ethernet-mac>
   <network-type>ethernet</network-type>
   <user-device-name>Den</user-device-name>
   <software-version>14.1.4</software-version>
@@ -65,15 +65,15 @@ ACTIVE_APP = """
 
 MEDIA = """
 <player error="false" state="play">
-  <plugin id="12" name="Cinema" bandwidth="44692475 bps"/>
-  <format audio="aac" captions="none" container="mp4" drm="none" video="mpeg4_15" video_res="1280x546"/>
-  <buffering current="1000" max="1000" target="0"/>
-  <new_stream speed="128000 bps"/>
-  <position>6916 ms</position>
-  <duration>887999 ms</duration>
+  <plugin id="12" name="Cinema" bandwidth="8123400 bps"/>
+  <format audio="aac" captions="none" container="mp4" drm="none" video="mpeg4_15" video_res="1920x1080"/>
+  <buffering current="800" max="1000" target="0"/>
+  <new_stream speed="64000 bps"/>
+  <position>15420 ms</position>
+  <duration>542000 ms</duration>
   <is_live>false</is_live>
-  <runtime>887999 ms</runtime>
-  <stream_segment bitrate="0" media_sequence="1" segment_type="mux" time="0"/>
+  <runtime>542000 ms</runtime>
+  <stream_segment bitrate="0" media_sequence="3" segment_type="mux" time="0"/>
 </player>
 """
 
@@ -129,7 +129,7 @@ def test_recorded_xml_fixtures_parse():
     assert parse_active_app(ACTIVE_APP)["app"]["name"] == "Cinema"
     media = parse_media_player(MEDIA)
     assert media["state"] == "play"
-    assert media["position"] == "6916 ms"
+    assert media["position"] == "15420 ms"
     channels = parse_tv_channels(CHANNELS)
     assert channels[0]["number"] == "5.1"
     active = parse_tv_active_channel(ACTIVE_CHANNEL)
@@ -255,6 +255,110 @@ def test_icon_is_size_capped(monkeypatch):
     client.close()
 
 
+def test_icon_aborts_a_chunked_body_without_content_length(monkeypatch):
+    monkeypatch.undo()
+    seen = {"chunks": 0}
+
+    def chunks():
+        for _ in range(8):
+            seen["chunks"] += 1
+            yield b"x" * 65536
+
+    def handler(request):
+        return httpx.Response(200, content=chunks(), headers={"content-type": "image/jpeg"})
+
+    client = _client(handler)
+    with pytest.raises(UpstreamError, match="size cap"):
+        client.icon("12")
+    assert seen["chunks"] < 8
+    client.close()
+
+
+def test_icon_rejects_a_bad_content_type_before_reading_the_body(monkeypatch):
+    monkeypatch.undo()
+    seen = {"read": False}
+
+    def chunks():
+        seen["read"] = True
+        yield b"not-an-image"
+
+    def handler(request):
+        return httpx.Response(200, content=chunks(), headers={"content-type": "text/plain"})
+
+    client = _client(handler)
+    with pytest.raises(UpstreamError, match="not an image"):
+        client.icon("12")
+    assert seen["read"] is False
+    client.close()
+
+
+def test_text_delay_is_capped_and_bool_delay_is_rejected():
+    client = _client(lambda request: httpx.Response(200, text=""))
+    with pytest.raises(WakeHubError, match="100"):
+        client.send_text("Hi", delay_ms=101)
+    with pytest.raises(WakeHubError, match="milliseconds"):
+        client.send_keys(["Home"], delay_ms=True)
+    client.close()
+
+
+def test_text_entry_stops_when_the_time_budget_runs_out(monkeypatch):
+    monkeypatch.undo()
+    clock = {"now": 0.0}
+    monkeypatch.setattr("wakehub.clients.roku.time.monotonic", lambda: clock["now"])
+    monkeypatch.setattr("wakehub.clients.roku.time.sleep", lambda _seconds: None)
+
+    def handler(request):
+        clock["now"] += 10
+        return httpx.Response(200, text="")
+
+    client = _client(handler)
+    with pytest.raises(WakeHubError, match="ran out of time"):
+        client.send_text("abcd", delay_ms=0)
+    client.close()
+
+
+def test_key_sends_use_a_short_timeout(monkeypatch):
+    monkeypatch.undo()
+    seen = []
+
+    def handler(request):
+        seen.append(request.extensions.get("timeout"))
+        return httpx.Response(200, text="")
+
+    client = _client(handler)
+    client.send_key("Home")
+    timeout = seen[0]
+    values = timeout.values() if isinstance(timeout, dict) else [timeout]
+    assert timeout is not None
+    assert max(float(item) for item in values if item is not None) <= 1.5
+    client.close()
+
+
+def test_roku_key_power_needs_confirm(client, monkeypatch):
+    created = client.post("/api/v1/rokus", json={"name": "Den", "host": "10.9.8.7"}).json()
+    roku_id = created["id"]
+    sent = []
+
+    class Fake:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def close(self):
+            return None
+
+        def send_keys(self, keys, event="press", delay_ms=80):
+            sent.append(keys)
+            return keys
+
+    monkeypatch.setattr("wakehub.endpoints.RokuClient", Fake)
+    refused = client.post(f"/api/v1/rokus/{roku_id}/key", json={"key": "PowerOff"})
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "confirmation_required"
+    allowed = client.post(f"/api/v1/rokus/{roku_id}/key", json={"key": "Power", "confirm": True})
+    assert allowed.status_code == 200
+    assert sent == [["Power"]]
+
+
 def test_roku_rest_and_mcp_cover_the_new_actions(client, hub, monkeypatch):
     created = client.post("/api/v1/rokus", json={"name": "Den", "host": "10.9.8.8"}).json()
     roku_id = created["id"]
@@ -362,3 +466,31 @@ def test_salvo_can_launch_and_send_a_roku_key(client, monkeypatch):
     ran = client.post(f"/api/v1/salvos/{created.json()['slug']}/run", json={"confirm": True, "dry_run": False})
     assert ran.status_code == 200, ran.text
     assert seen == ["launch", "key"]
+
+
+def test_salvo_preview_includes_roku_deep_link_fields(client):
+    roku = client.post("/api/v1/rokus", json={"name": "Den", "host": "10.9.8.6"}).json()
+    created = client.post(
+        "/api/v1/salvos",
+        json={
+            "name": "Resume show",
+            "steps": [
+                {
+                    "target_kind": "roku",
+                    "target_id": roku["id"],
+                    "action": "launch",
+                    "app_id": "12",
+                    "content_id": "episode-9",
+                    "media_type": "episode",
+                    "delay_seconds": 0,
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    preview = client.post(f"/api/v1/salvos/{created.json()['slug']}/run", json={"dry_run": True, "confirm": False})
+    assert preview.status_code == 200, preview.text
+    step = preview.json()["steps"][0]
+    assert step["app_id"] == "12"
+    assert step["content_id"] == "episode-9"
+    assert step["media_type"] == "episode"

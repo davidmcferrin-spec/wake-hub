@@ -277,9 +277,10 @@ def register(server) -> None:
         keys: list[str] | None = None,
         event: str = "press",
         delay_ms: int = 80,
+        confirm: bool = False,
     ) -> dict[str, Any]:
-        """Send one documented ECP key, or a short sequence. event is press, down, or up."""
-        return actions.roku_key(get_hub(), roku_id, key=key, keys=keys, event=event, delay_ms=delay_ms, source="mcp")
+        """Send one documented ECP key, or a short sequence. event is press, down, or up. PowerOff or Power require confirm=true."""
+        return actions.roku_key(get_hub(), roku_id, key=key, keys=keys, event=event, delay_ms=delay_ms, confirm=confirm, source="mcp")
 
     @server.tool()
     @expose

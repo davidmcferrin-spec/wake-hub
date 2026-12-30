@@ -505,9 +505,13 @@ def roku_key(
     keys: list[str] | None = None,
     event: str = "press",
     delay_ms: int = 80,
+    confirm: bool = False,
     source: str,
 ) -> dict[str, Any]:
     sequence = _roku_sequence(key, keys)
+    # PowerOff and Power can both turn the TV off.
+    if any(item in {"PowerOff", "Power"} for item in sequence) and confirm is not True:
+        raise ConfirmationRequired("PowerOff or Power can turn the Roku off; set confirm to true")
     row, client = roku_client(hub, roku_id)
     try:
         sent = client.send_keys(sequence, event=event, delay_ms=delay_ms)

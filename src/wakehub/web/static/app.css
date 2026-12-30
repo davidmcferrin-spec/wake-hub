@@ -613,6 +613,20 @@ body:has(.more .menu:not(.hidden)) .banner {
 
 .roku-type button[type="submit"] { width: auto; align-self: start; }
 
+.roku-input-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+}
+
+.roku-input-row label { margin: 0; }
+
+#roku-icon-preview img {
+  width: 3.2rem;
+  height: 3.2rem;
+  object-fit: contain;
+}
+
 .roku-app span {
   font-size: 0.75rem;
   text-align: center;

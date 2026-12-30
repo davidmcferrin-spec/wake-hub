@@ -232,7 +232,7 @@ def _execute(hub: Hub, salvo_name: str, step: dict[str, Any], target: dict[str, 
                 source=source,
             )
         elif action == "key":
-            roku_key(hub, item_id, key=str(step.get("key") or ""), source=source)
+            roku_key(hub, item_id, key=str(step.get("key") or ""), confirm=True, source=source)
         else:
             roku_power(hub, item_id, action, confirm=True, source=source)
     except Exception as exc:
@@ -253,6 +253,10 @@ def _step_view(step: dict[str, Any]) -> dict[str, Any]:
         view["app_id"] = step["app_id"]
     if step.get("key"):
         view["key"] = step["key"]
+    if step.get("content_id"):
+        view["content_id"] = step["content_id"]
+    if step.get("media_type"):
+        view["media_type"] = step["media_type"]
     return view
 
 
