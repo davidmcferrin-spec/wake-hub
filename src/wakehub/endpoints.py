@@ -1300,13 +1300,24 @@ def update_android_tv(hub: Hub, tv_id: int, payload: dict[str, Any]) -> dict[str
     )
     _apply_tags(hub, "android_tvs", tv_id, payload)
     bind_identity(hub, "android_tv", tv_id, host)
-    return public_android_tv(_row(hub, "android_tv", tv_id))
+    updated = _row(hub, "android_tv", tv_id)
+    if (
+        current["host"] != updated["host"]
+        or current["adb_port"] != updated["adb_port"]
+        or current["transport"] != updated["transport"]
+    ):
+        from wakehub.power import drop_android_session
+
+        drop_android_session(hub, tv_id)
+    return public_android_tv(updated)
 
 
 def remove_android_tv(hub: Hub, tv_id: int) -> None:
     _row(hub, "android_tv", tv_id)
+    from wakehub.power import drop_android_session
     from wakehub.removal import detach
 
+    drop_android_session(hub, tv_id)
     detach(hub, "android_tv", tv_id)
     hub.write("DELETE FROM android_tvs WHERE id = ?", (tv_id,))
 

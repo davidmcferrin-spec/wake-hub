@@ -367,3 +367,182 @@ def test_remote_cert_files_stay_private_and_reuse_one_path(hub):
 
     assert Path(first[0]).stat().st_mode & 0o777 == 0o600
     assert Path(first[1]).stat().st_mode & 0o777 == 0o600
+
+
+def _varint(value: int) -> bytes:
+    out = bytearray()
+    while value > 0x7F:
+        out.append((value & 0x7F) | 0x80)
+        value >>= 7
+    out.append(value)
+    return bytes(out)
+
+
+def test_dead_remote_connection_reconnects_or_fails(tmp_path):
+    import asyncio
+    import socket
+    import ssl
+    import threading
+    import time
+
+    from androidtvremote2.certificate_generator import generate_selfsigned_cert
+    from androidtvremote2.remotemessage_pb2 import RemoteMessage
+
+    from wakehub.clients.android_remote import RemoteProtocolTransport
+
+    cert, key = generate_selfsigned_cert("wake-hub-tv")
+    certfile = tmp_path / "server.crt"
+    keyfile = tmp_path / "server.key"
+    certfile.write_bytes(cert)
+    keyfile.write_bytes(key)
+    client_cert, client_key = generate_selfsigned_cert("wake-hub")
+    client_certfile = tmp_path / "client.crt"
+    client_keyfile = tmp_path / "client.key"
+    client_certfile.write_bytes(client_cert)
+    client_keyfile.write_bytes(client_key)
+
+    state = {"on": True, "writers": [], "keys": 0}
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+
+    def frame(message: RemoteMessage) -> bytes:
+        payload = message.SerializeToString()
+        return _varint(len(payload)) + payload
+
+    async def handle(reader, writer):
+        state["writers"].append(writer)
+        configure = RemoteMessage()
+        configure.remote_configure.code1 = 1 | 2 | 32 | 512
+        configure.remote_configure.device_info.model = "Shield"
+        configure.remote_configure.device_info.vendor = "NVIDIA"
+        writer.write(frame(configure))
+        started = RemoteMessage()
+        started.remote_start.started = state["on"]
+        writer.write(frame(started))
+        await writer.drain()
+        try:
+            while True:
+                header = await reader.read(1)
+                if not header:
+                    break
+                length = header[0]
+                body = await reader.readexactly(length)
+                incoming = RemoteMessage()
+                incoming.ParseFromString(body)
+                if incoming.HasField("remote_key_inject"):
+                    state["keys"] += 1
+        except (asyncio.IncompleteReadError, ConnectionError):
+            return
+
+    loop = asyncio.new_event_loop()
+
+    def serve():
+        asyncio.set_event_loop(loop)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(certfile), str(keyfile))
+        server = loop.run_until_complete(asyncio.start_server(handle, "127.0.0.1", port, ssl=context))
+        state["server"] = server
+        loop.run_forever()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 3
+    while "server" not in state and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+    transport = RemoteProtocolTransport(
+        "127.0.0.1",
+        str(client_certfile),
+        str(client_keyfile),
+        api_port=port,
+    )
+    try:
+        first = transport.status()
+        assert first["on"] is True
+        writer = state["writers"][-1]
+        loop.call_soon_threadsafe(writer.close)
+        time.sleep(0.2)
+        state["on"] = False
+        second = transport.status()
+        assert second["on"] is False
+        transport.send_key("KEYCODE_HOME", "SHORT")
+        deadline = time.monotonic() + 2
+        while state["keys"] < 1 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert state["keys"] >= 1
+        loop.call_soon_threadsafe(state["server"].close)
+        for writer in list(state["writers"]):
+            loop.call_soon_threadsafe(writer.close)
+        time.sleep(0.2)
+        with pytest.raises(UpstreamError):
+            transport.status()
+    finally:
+        transport.close()
+        loop.call_soon_threadsafe(loop.stop)
+
+
+def test_remove_and_host_update_close_the_cached_session(client, hub, monkeypatch):
+    tv = client.post("/api/v1/android-tvs", json={"name": "Shield", "host": "10.9.7.30"}).json()
+    closed = []
+
+    class Session:
+        def status(self):
+            return {"power_state": "On", "on": True, "app": "", "transport": "adb", "reachable": True}
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(
+        "wakehub.endpoints.android_tv_session",
+        lambda hub, tv_id: (
+            {"name": "Shield", "host": "10.9.7.30", "adb_port": 5555, "transport": "auto", "id": tv_id},
+            Session(),
+        ),
+    )
+    assert client.get(f"/api/v1/android-tvs/{tv['id']}/status").status_code == 200
+    assert tv["id"] in hub._android_sessions
+    patched = client.patch(f"/api/v1/android-tvs/{tv['id']}", json={"host": "10.9.7.31"})
+    assert patched.status_code == 200, patched.text
+    assert tv["id"] not in getattr(hub, "_android_sessions", {})
+    assert closed
+    closed.clear()
+    assert client.get(f"/api/v1/android-tvs/{tv['id']}/status").status_code == 200
+    removed = client.delete(f"/api/v1/android-tvs/{tv['id']}")
+    assert removed.status_code == 204
+    assert tv["id"] not in getattr(hub, "_android_sessions", {})
+    assert closed
+
+
+def test_mixed_tag_skips_targets_the_step_does_not_apply_to(client, monkeypatch):
+    roku = client.post("/api/v1/rokus", json={"name": "Roku", "host": "10.9.7.40", "tags": ["#TV"]}).json()
+    tv = client.post("/api/v1/android-tvs", json={"name": "Shield", "host": "10.9.7.41", "tags": ["#TV"]}).json()
+    created = client.post(
+        "/api/v1/salvos",
+        json={
+            "name": "Mixed TV",
+            "on_error": "stop",
+            "steps": [
+                {"target_kind": "tag", "tags": ["#TV"], "action": "launch", "app_id": "com.netflix.ninja", "delay_seconds": 0},
+                {"target_kind": "tag", "tags": ["#TV"], "action": "key", "key": "Sleep", "delay_seconds": 0},
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    seen = []
+    monkeypatch.setattr("wakehub.power.roku_launch", lambda *args, **kwargs: seen.append("roku-launch"))
+    monkeypatch.setattr("wakehub.power.roku_key", lambda *args, **kwargs: seen.append("roku-key"))
+    monkeypatch.setattr("wakehub.power.android_tv_launch", lambda *args, **kwargs: seen.append(("android-launch", args[2])))
+    monkeypatch.setattr("wakehub.power.android_tv_key", lambda *args, **kwargs: seen.append(("android-key", kwargs.get("key"))))
+    ran = client.post(f"/api/v1/salvos/{created.json()['slug']}/run", json={"confirm": True, "dry_run": False})
+    assert ran.status_code == 200, ran.text
+    body = ran.json()
+    assert body["stopped"] is False
+    skipped = [item for item in body["results"] if item.get("detail") == "skipped"]
+    assert {item["kind"] for item in skipped} == {"roku"}
+    assert ("android-launch", "com.netflix.ninja") in seen
+    assert ("android-key", "Sleep") in seen
+    assert "roku-launch" not in seen
+    assert "roku-key" not in seen
+    assert roku["id"] and tv["id"]

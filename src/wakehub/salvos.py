@@ -114,7 +114,36 @@ def run_salvo(hub: Hub, salvo: str, *, confirm: bool, dry_run: bool, source: str
         if step["delay_seconds"]:
             time.sleep(step["delay_seconds"])
         rows: list[dict[str, Any]] = []
-        for target in step["targets"]:
+        targets = step["targets"]
+        if step.get("target_kind") == "tag" and step["action"] in {"launch", "key"}:
+            if not any(_step_applies(step, item) for item in targets):
+                reason = "no tagged target accepts this launch or key"
+                for item in targets:
+                    record_skip = {
+                        "kind": item["kind"],
+                        "id": item["id"],
+                        "name": item["name"],
+                        "ok": False,
+                        "detail": reason,
+                    }
+                    rows.append(record_skip)
+                steps.append({**_step_view(step), "targets": rows})
+                if current["on_error"] == "stop":
+                    stopped = True
+                    break
+                continue
+        for target in targets:
+            if step.get("target_kind") == "tag" and step["action"] in {"launch", "key"} and not _step_applies(step, target):
+                outcome = {
+                    "kind": target["kind"],
+                    "id": target["id"],
+                    "name": target["name"],
+                    "ok": True,
+                    "skipped": True,
+                    "detail": "skipped",
+                }
+                rows.append(outcome)
+                continue
             outcome = _execute(hub, current["name"], step, target, source)
             rows.append(outcome)
             if not outcome["ok"] and current["on_error"] == "stop":
@@ -138,6 +167,7 @@ def _plan_step(hub: Hub, index: int, step: dict[str, Any]) -> dict[str, Any]:
         "action": step["action"],
         "delay_seconds": step["delay_seconds"],
         "method": method,
+        "target_kind": step["target_kind"],
         "targets": [{**item, "method": method} for item in _targets(hub, step)],
     }
     if step.get("app_id"):
@@ -407,6 +437,21 @@ def _step(hub: Hub, item: object, index: int) -> dict[str, Any]:
     if action == "key":
         stored["key"] = _key_target(kind, item.get("key"))
     return stored
+
+
+def _step_applies(step: dict[str, Any], target: dict[str, Any]) -> bool:
+    kind = target["kind"]
+    action = step["action"]
+    if action not in {"launch", "key"} or kind not in {"roku", "android_tv"}:
+        return True
+    try:
+        if action == "launch":
+            _launch_target(kind, step.get("app_id"))
+        else:
+            _key_target(kind, step.get("key"))
+    except WakeHubError:
+        return False
+    return True
 
 
 def _launch_target(kind: str, value: object) -> str:

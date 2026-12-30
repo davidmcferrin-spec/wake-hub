@@ -776,6 +776,15 @@ def _drop_android_session(hub: Hub, tv_id: int) -> None:
         cached[1].close()
 
 
+def drop_android_session(hub: Hub, tv_id: int) -> None:
+    from wakehub.clients.android_remote import drop_pairing
+    from wakehub.clients.android_tv import device_lock
+
+    with device_lock(tv_id):
+        _drop_android_session(hub, tv_id)
+        drop_pairing(tv_id)
+
+
 def _android_call(hub: Hub, tv_id: int, work):
     from wakehub.clients.android_tv import device_lock
 

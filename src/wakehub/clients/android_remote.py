@@ -80,10 +80,11 @@ def drop_pairing(tv_id: int) -> None:
 
 
 class RemoteProtocolTransport:
-    def __init__(self, host: str, certfile: str, keyfile: str, *, paired: bool = False):
+    def __init__(self, host: str, certfile: str, keyfile: str, *, paired: bool = False, api_port: int = REMOTE_PORT):
         self.host = host
         self.certfile = certfile
         self.keyfile = keyfile
+        self.api_port = int(api_port)
         self._paired = paired
         self._remote = None
 
@@ -143,9 +144,19 @@ class RemoteProtocolTransport:
         loop.call_soon_threadsafe(_disconnect)
 
     def _ready(self):
-        if self._remote is None:
-            self.connect()
-        return self._remote
+        remote = self._client()
+        if _run(self._alive(remote)):
+            return remote
+        try:
+            _run(self._connect(remote))
+        except Exception as exc:
+            self.close()
+            raise UpstreamError(f"remote failed: {exc}") from exc
+        if not _run(self._alive(remote)):
+            self.close()
+            raise UpstreamError("remote failed: connection closed")
+        self._paired = True
+        return remote
 
     def _client(self):
         if self._remote is not None:
@@ -162,11 +173,16 @@ class RemoteProtocolTransport:
             self.certfile,
             self.keyfile,
             self.host,
-            api_port=REMOTE_PORT,
+            api_port=self.api_port,
             pair_port=PAIR_PORT,
             loop=_loop(),
         )
         return self._remote
+
+    async def _alive(self, remote) -> bool:
+        protocol = getattr(remote, "_remote_message_protocol", None)
+        transport = getattr(protocol, "transport", None) if protocol is not None else None
+        return transport is not None and not transport.is_closing()
 
     async def _connect(self, remote) -> None:
         try:
@@ -206,6 +222,8 @@ class RemoteProtocolTransport:
         else:
             remote.send_launch_app_command(args[0])
         await self._flush(remote)
+        if not await self._alive(remote):
+            raise UpstreamError("remote failed: connection closed")
 
     async def _flush(self, remote) -> None:
         protocol = getattr(remote, "_remote_message_protocol", None)
