@@ -194,6 +194,11 @@ def dispatch_device(
         if mapped is None:
             raise WakeHubError(f"a Samsung TV cannot {action}")
         return samsung_power(hub, chosen["samsung_id"], mapped, confirm=confirm, source=source)
+    if chosen["kind"] == "android_tv":
+        mapped = {"on": "on", "off": "off"}.get(action)
+        if mapped is None:
+            raise WakeHubError(f"an Android TV cannot {action}")
+        return android_tv_power(hub, chosen["android_tv_id"], mapped, confirm=confirm, source=source)
     if chosen["kind"] == "ups":
         mapped = {"off": "turn_off", "shutdown": "shutdown", "reboot": "reboot", "cycle": "reboot", "on": "turn_on"}.get(action)
         if mapped is None:
@@ -234,8 +239,8 @@ def _fallback_from_amt(hub: Hub, row, source: str) -> dict[str, Any] | None:
 
 # Order in the device's methods list is the priority. A kind is skipped when it cannot do the action.
 _ACTION_KINDS = {
-    "on": {"wol", "plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung"},
-    "off": {"plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung"},
+    "on": {"wol", "plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung", "android_tv"},
+    "off": {"plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung", "android_tv"},
     "reboot": {"amt", "plug", "pdu", "ups", "jetkvm"},
     "cycle": {"plug", "pdu", "amt", "ups", "jetkvm"},
     "shutdown": {"amt", "ups", "jetkvm"},
@@ -254,6 +259,7 @@ _METHOD_LABEL = {
     "ups": "UPS",
     "roku": "Roku",
     "samsung": "Samsung TV",
+    "android_tv": "Android TV",
 }
 
 _ACTION_PHRASE = {
@@ -311,6 +317,12 @@ def client_command(kind: str, action: str) -> dict[str, Any]:
         if action == "off":
             return {"key": "KEY_POWER"}
         raise WakeHubError(f"a Samsung TV cannot {action}")
+    if kind == "android_tv":
+        if action == "on":
+            return {"key": "KEYCODE_WAKEUP"}
+        if action == "off":
+            return {"key": "KEYCODE_SLEEP"}
+        raise WakeHubError(f"an Android TV cannot {action}")
     if kind == "wol":
         if action != "on":
             raise WakeHubError("Wake-on-LAN only supports action on")
@@ -351,6 +363,8 @@ def effect_note(kind: str, action: str) -> str:
         if command.get("wol"):
             return "KEY_POWER when the TV is reachable and not on; Wake-on-LAN only when it is unreachable and a MAC is stored"
         return "KEY_POWER"
+    if kind == "android_tv":
+        return f"{command['key']} key"
     return "magic packet"
 
 
@@ -723,6 +737,159 @@ def samsung_power(hub: Hub, samsung_id: int, action: str, *, confirm: bool, sour
     return {"samsung_id": samsung_id, "action": action, "ok": True, "wol": sent_wol, "key": sent_key, **info}
 
 
+def _android_call(hub: Hub, tv_id: int, work):
+    from wakehub.clients.android_tv import device_lock
+    from wakehub.endpoints import android_tv_session
+
+    with device_lock(tv_id):
+        row, session = android_tv_session(hub, tv_id)
+        try:
+            return row, work(session)
+        finally:
+            session.close()
+
+
+def android_tv_status(hub: Hub, tv_id: int) -> dict[str, Any]:
+    row, info = _android_call(hub, tv_id, lambda session: session.status())
+    return {"android_tv_id": tv_id, "name": row["name"], **info}
+
+
+def android_tv_device_info(hub: Hub, tv_id: int) -> dict[str, Any]:
+    row, info = _android_call(hub, tv_id, lambda session: session.device_info())
+    return {"android_tv_id": tv_id, "name": row["name"], **info}
+
+
+def android_tv_apps(hub: Hub, tv_id: int) -> dict[str, Any]:
+    row, apps = _android_call(hub, tv_id, lambda session: session.apps())
+    return {"android_tv_id": tv_id, "name": row["name"], "apps": apps}
+
+
+def android_tv_power(hub: Hub, tv_id: int, action: str, *, confirm: bool, source: str) -> dict[str, Any]:
+    from wakehub.clients.android_tv import device_lock
+    from wakehub.endpoints import android_tv_session
+
+    if action == "off" and confirm is not True:
+        raise ConfirmationRequired("off can turn the Android TV off; set confirm to true")
+    with device_lock(tv_id):
+        row, session = android_tv_session(hub, tv_id)
+        try:
+            info = session.power(action, confirm=confirm)
+        except Exception as exc:
+            record_action(hub, source=source, action=f"android_tv_{action}", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+            session.close()
+            raise
+        session.close()
+    record_action(hub, source=source, action=f"android_tv_{action}", ok=True, detail=str(info.get("power_state") or ""), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+    return {"android_tv_id": tv_id, **info}
+
+
+def android_tv_key(
+    hub: Hub,
+    tv_id: int,
+    *,
+    key: str | None = None,
+    keys: list[str] | None = None,
+    event: str = "press",
+    delay_ms: int = 80,
+    confirm: bool = False,
+    source: str,
+) -> dict[str, Any]:
+    from wakehub.clients.android_tv import POWER_OFF_KEYS, device_lock, require_key
+    from wakehub.endpoints import android_tv_session
+
+    sequence = []
+    if keys:
+        sequence.extend(str(item) for item in keys)
+    if key not in (None, ""):
+        sequence.append(str(key))
+    if not sequence:
+        raise WakeHubError("Android TV key needs key or keys")
+    names = [require_key(item) for item in sequence]
+    if any(item in POWER_OFF_KEYS for item in names) and confirm is not True:
+        raise ConfirmationRequired("Sleep can turn the Android TV off; set confirm to true")
+    with device_lock(tv_id):
+        row, session = android_tv_session(hub, tv_id)
+        try:
+            sent = session.send_keys(names, event=event, delay_ms=delay_ms, confirm=confirm)
+        except Exception as exc:
+            record_action(hub, source=source, action="android_tv_key", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+            session.close()
+            raise
+        session.close()
+    record_action(hub, source=source, action="android_tv_key", ok=True, detail=",".join(sent), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+    return {"android_tv_id": tv_id, "ok": True, "keys": sent, "event": event or "press"}
+
+
+def android_tv_text(hub: Hub, tv_id: int, text: str, *, source: str) -> dict[str, Any]:
+    from wakehub.clients.android_tv import device_lock
+    from wakehub.endpoints import android_tv_session
+
+    with device_lock(tv_id):
+        row, session = android_tv_session(hub, tv_id)
+        try:
+            sent = session.send_text(text)
+        except Exception as exc:
+            record_action(hub, source=source, action="android_tv_text", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+            session.close()
+            raise
+        session.close()
+    record_action(hub, source=source, action="android_tv_text", ok=True, detail=str(len(sent)), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+    return {"android_tv_id": tv_id, "ok": True, "length": len(sent)}
+
+
+def android_tv_launch(hub: Hub, tv_id: int, target: str, *, source: str) -> dict[str, Any]:
+    from wakehub.clients.android_tv import device_lock
+    from wakehub.endpoints import android_tv_session
+
+    with device_lock(tv_id):
+        row, session = android_tv_session(hub, tv_id)
+        try:
+            launched = session.launch(target)
+        except Exception as exc:
+            record_action(hub, source=source, action="android_tv_launch", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+            session.close()
+            raise
+        session.close()
+    record_action(hub, source=source, action="android_tv_launch", ok=True, detail=launched, target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+    return {"android_tv_id": tv_id, "ok": True, "app": launched}
+
+
+def android_tv_pair(hub: Hub, tv_id: int, *, source: str) -> dict[str, Any]:
+    from wakehub.clients.android_tv import device_lock
+    from wakehub.endpoints import android_tv_session
+
+    with device_lock(tv_id):
+        row, session = android_tv_session(hub, tv_id)
+        try:
+            result = session.pair_adb()
+        except Exception as exc:
+            record_action(hub, source=source, action="android_tv_pair", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+            session.close()
+            raise
+        session.close()
+    record_action(hub, source=source, action="android_tv_pair", ok=True, detail="adb", target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+    return {"android_tv_id": tv_id, **result}
+
+
+def android_tv_remote_pair(hub: Hub, tv_id: int, code: str | None, *, source: str) -> dict[str, Any]:
+    from wakehub.clients.android_tv import device_lock
+    from wakehub.endpoints import android_tv_session, mark_android_remote_paired
+
+    with device_lock(tv_id):
+        row, session = android_tv_session(hub, tv_id)
+        try:
+            result = session.finish_remote_pair(code) if code else session.start_remote_pair()
+        except Exception as exc:
+            record_action(hub, source=source, action="android_tv_remote_pair", ok=False, detail=str(exc), target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+            session.close()
+            raise
+        session.close()
+    if result.get("paired"):
+        mark_android_remote_paired(hub, tv_id)
+    record_action(hub, source=source, action="android_tv_remote_pair", ok=True, detail="remote", target_kind="android_tv", target_id=tv_id, target_name=row["name"])
+    return {"android_tv_id": tv_id, **result}
+
+
 def samsung_key(hub: Hub, samsung_id: int, key: str, *, source: str) -> dict[str, Any]:
     from wakehub.clients.samsung import validate_key
 
@@ -787,6 +954,16 @@ def tag_action(hub: Hub, tags: list[str], action: str, *, confirm: bool, source:
                 results.append({"kind": "samsung", "id": tv["id"], "name": tv["name"], "ok": True, "detail": action})
             except Exception as exc:
                 results.append({"kind": "samsung", "id": tv["id"], "name": tv["name"], "ok": False, "detail": str(exc)})
+        from wakehub.endpoints import list_android_tvs
+
+        for tv in list_android_tvs(hub):
+            if not has_tags(tv["tags"], wanted):
+                continue
+            try:
+                android_tv_power(hub, tv["id"], action, confirm=True, source=source)
+                results.append({"kind": "android_tv", "id": tv["id"], "name": tv["name"], "ok": True, "detail": action})
+            except Exception as exc:
+                results.append({"kind": "android_tv", "id": tv["id"], "name": tv["name"], "ok": False, "detail": str(exc)})
         from wakehub.endpoints import list_outlet_records
 
         for outlet in list_outlet_records(hub):

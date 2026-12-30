@@ -22,11 +22,12 @@ _LINKS = (
     ("plugs", "plug", "plug_id"),
     ("rokus", "roku", "roku_id"),
     ("samsung_tvs", "samsung", "samsung_id"),
+    ("android_tvs", "android_tv", "android_tv_id"),
 )
 
 # These can wake or shut down the machine itself. A meter plug must not jump ahead of them.
 _BEFORE_WOL = {"amt", "jetkvm"}
-_AFTER_WOL = {"plug", "pdu", "ups", "roku", "samsung"}
+_AFTER_WOL = {"plug", "pdu", "ups", "roku", "samsung", "android_tv"}
 _FOLDED = "control_folded"
 _ORDER = "control_order_v1"
 

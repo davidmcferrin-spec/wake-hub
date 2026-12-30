@@ -400,6 +400,108 @@ def register(server) -> None:
 
     @server.tool()
     @expose
+    def list_android_tvs() -> list[dict[str, Any]]:
+        """List Android TV and Google TV devices. Secrets are not included."""
+        return ends.list_android_tvs(get_hub())
+
+    @server.tool()
+    @expose
+    def add_android_tv(
+        name: str,
+        host: str,
+        adb_port: int = 5555,
+        transport: str = "auto",
+        device_id: int | None = None,
+        tags: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Add an Android TV by IP. transport is auto, adb, or remote. Pair ADB or the remote protocol before keys."""
+        return ends.add_android_tv(get_hub(), {"name": name, "host": host, "adb_port": adb_port, "transport": transport, "device_id": device_id, "tags": tags})
+
+    @server.tool()
+    @expose
+    def update_android_tv(
+        android_tv_id: int,
+        name: str | None = None,
+        host: str | None = None,
+        adb_port: int | None = None,
+        transport: str | None = None,
+        device_id: int | None = None,
+        tags: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Edit an Android TV. Omit a field to leave it unchanged."""
+        payload = {key: value for key, value in {"name": name, "host": host, "adb_port": adb_port, "transport": transport, "device_id": device_id, "tags": tags}.items() if value is not None}
+        return ends.update_android_tv(get_hub(), android_tv_id, payload)
+
+    @server.tool()
+    @expose
+    def remove_android_tv(android_tv_id: int) -> dict[str, Any]:
+        """Remove an Android TV record. This does not change the TV."""
+        ends.remove_android_tv(get_hub(), android_tv_id)
+        return {"removed": android_tv_id}
+
+    @server.tool()
+    @expose
+    def android_tv_status(android_tv_id: int) -> dict[str, Any]:
+        """Read wakefulness and the foreground app. Auto tries ADB, then the remote protocol."""
+        return actions.android_tv_status(get_hub(), android_tv_id)
+
+    @server.tool()
+    @expose
+    def android_tv_power(android_tv_id: int, action: str, confirm: bool = False) -> dict[str, Any]:
+        """Wake or sleep an Android TV. on sends KEYCODE_WAKEUP. off sends KEYCODE_SLEEP and requires confirm=true."""
+        return actions.android_tv_power(get_hub(), android_tv_id, action, confirm=confirm, source="mcp")
+
+    @server.tool()
+    @expose
+    def android_tv_pair(android_tv_id: int) -> dict[str, Any]:
+        """Connect over ADB. Enable Developer options and Network debugging, then accept Allow on the TV."""
+        return actions.android_tv_pair(get_hub(), android_tv_id, source="mcp")
+
+    @server.tool()
+    @expose
+    def android_tv_remote_pair(android_tv_id: int, code: str | None = None) -> dict[str, Any]:
+        """Start Google TV remote pairing, or finish it with the 6-character code shown on the TV."""
+        return actions.android_tv_remote_pair(get_hub(), android_tv_id, code, source="mcp")
+
+    @server.tool()
+    @expose
+    def android_tv_key(
+        android_tv_id: int,
+        key: str | None = None,
+        keys: list[str] | None = None,
+        event: str = "press",
+        delay_ms: int = 80,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Send one allowlisted key, or a short sequence. Sleep requires confirm=true. event is press, down, or up."""
+        return actions.android_tv_key(get_hub(), android_tv_id, key=key, keys=keys, event=event, delay_ms=delay_ms, confirm=confirm, source="mcp")
+
+    @server.tool()
+    @expose
+    def android_tv_text(android_tv_id: int, text: str) -> dict[str, Any]:
+        """Type text on the Android TV. The text is quoted and length-capped."""
+        return actions.android_tv_text(get_hub(), android_tv_id, text, source="mcp")
+
+    @server.tool()
+    @expose
+    def android_tv_launch(android_tv_id: int, app: str) -> dict[str, Any]:
+        """Launch an app by package name, or by deep link on the remote protocol."""
+        return actions.android_tv_launch(get_hub(), android_tv_id, app, source="mcp")
+
+    @server.tool()
+    @expose
+    def android_tv_apps(android_tv_id: int) -> dict[str, Any]:
+        """List launcher apps. This needs ADB."""
+        return actions.android_tv_apps(get_hub(), android_tv_id)
+
+    @server.tool()
+    @expose
+    def android_tv_device_info(android_tv_id: int) -> dict[str, Any]:
+        """Read model, manufacturer and Android version."""
+        return actions.android_tv_device_info(get_hub(), android_tv_id)
+
+    @server.tool()
+    @expose
     def samsung_key(samsung_id: int, key: str) -> dict[str, Any]:
         """Send one remote key, such as KEY_VOLUP, KEY_MUTE, KEY_HOME, or KEY_ENTER. The TV must already be paired."""
         return actions.samsung_key(get_hub(), samsung_id, key, source="mcp")

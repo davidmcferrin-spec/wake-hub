@@ -1,0 +1,237 @@
+from wakehub.clients.android_tv import (
+    AndroidTvSession,
+    key_command,
+    parse_foreground,
+    parse_packages,
+    parse_wakefulness,
+    require_key,
+    require_package,
+    text_command,
+)
+from wakehub.errors import ConfirmationRequired, UpstreamError, WakeHubError
+import pytest
+
+
+POWER = """
+Power Manager State:
+  mWakefulness=Awake
+  mWakefulnessChanging=false
+"""
+
+WINDOW = """
+  mCurrentFocus=Window{3a1b2c u0 com.google.android.tvlauncher/.MainActivity}
+"""
+
+PACKAGES = """
+package:com.google.android.youtube.tv
+package:com.netflix.ninja
+"""
+
+
+class FakeAdb:
+    def __init__(self, replies=None, authorized=True, fail=None):
+        self.replies = replies or {}
+        self.authorized = authorized
+        self.fail = fail
+        self.commands = []
+
+    def connect(self):
+        if self.fail:
+            raise UpstreamError(self.fail)
+
+    def shell(self, command):
+        self.commands.append(command)
+        if command not in self.replies and command.startswith("input "):
+            return ""
+        if command not in self.replies and command.startswith("monkey "):
+            return "Events injected: 1"
+        return self.replies.get(command, "")
+
+    def close(self):
+        return None
+
+
+class FakeRemote:
+    def __init__(self, paired=True, fail=None):
+        self.paired = paired
+        self.fail = fail
+        self.keys = []
+        self.started = False
+
+    def connect(self):
+        if self.fail:
+            raise UpstreamError(self.fail)
+
+    def start_pairing(self):
+        self.started = True
+
+    def finish_pairing(self, code):
+        self.paired = True
+        self.code = code
+
+    def send_key(self, key, direction):
+        self.keys.append((key, direction))
+
+    def send_text(self, text):
+        self.text = text
+
+    def launch(self, target):
+        self.launched = target
+
+    def status(self):
+        return {"on": True, "app": "com.google.android.tvlauncher", "model": "Shield", "manufacturer": "NVIDIA"}
+
+    def close(self):
+        return None
+
+
+def test_parsers_and_command_builders():
+    assert parse_wakefulness(POWER)["power_state"] == "On"
+    assert parse_foreground(WINDOW) == "com.google.android.tvlauncher"
+    assert [item["id"] for item in parse_packages(PACKAGES)] == [
+        "com.google.android.youtube.tv",
+        "com.netflix.ninja",
+    ]
+    assert key_command("Home") == "input keyevent KEYCODE_HOME"
+    assert key_command("Select", "down") == "input keyevent --down KEYCODE_DPAD_CENTER"
+    assert "hello%sworld" in text_command("hello world")
+    with pytest.raises(WakeHubError):
+        require_key("KEYCODE_POWER")
+    with pytest.raises(WakeHubError):
+        require_package("../bin")
+    with pytest.raises(WakeHubError):
+        text_command("bad\nline")
+
+
+def test_adb_status_keys_and_launch():
+    adb = FakeAdb(
+        {
+            "dumpsys power": POWER,
+            "dumpsys window": WINDOW,
+            "cmd package query-intent-activities -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER": PACKAGES,
+            "getprop ro.product.model": "SHIELD Android TV",
+            "getprop ro.build.version.release": "11",
+            "getprop ro.product.manufacturer": "NVIDIA",
+        }
+    )
+    session = AndroidTvSession("10.0.0.8", transport="adb", adb=adb)
+    status = session.status()
+    assert status["on"] is True
+    assert status["app"] == "com.google.android.tvlauncher"
+    assert status["transport"] == "adb"
+    session.send_key("Home")
+    session.launch("com.netflix.ninja")
+    assert "input keyevent KEYCODE_HOME" in adb.commands
+    assert any(item.startswith("monkey -p com.netflix.ninja") for item in adb.commands)
+    info = session.device_info()
+    assert info["model"] == "SHIELD Android TV"
+    assert info["android_version"] == "11"
+
+
+def test_auto_falls_back_to_remote_and_names_the_transport():
+    adb = FakeAdb(fail="unauthorized")
+    remote = FakeRemote()
+    session = AndroidTvSession("10.0.0.9", transport="auto", adb=adb, remote=remote)
+    status = session.status()
+    assert status["transport"] == "remote"
+    assert status["model"] == "Shield"
+    session.send_key("Back")
+    assert remote.keys == [("KEYCODE_BACK", "SHORT")]
+
+
+def test_sleep_needs_confirm_and_adb_only_does_not_fall_back():
+    session = AndroidTvSession("10.0.0.10", transport="adb", adb=FakeAdb(fail="offline"), remote=FakeRemote())
+    with pytest.raises(ConfirmationRequired):
+        session.send_key("Sleep")
+    with pytest.raises(UpstreamError, match="ADB failed"):
+        session.status()
+
+
+def test_remote_pair_code_is_checked():
+    remote = FakeRemote(paired=False)
+    session = AndroidTvSession("10.0.0.11", transport="remote", remote=remote)
+    session.start_remote_pair()
+    assert remote.started is True
+    with pytest.raises(WakeHubError, match="6 hex"):
+        session.finish_remote_pair("12")
+    session.finish_remote_pair("A1B2C3")
+    assert remote.code == "A1B2C3"
+
+
+def test_android_tv_crud_and_confirm(client, monkeypatch):
+    created = client.post("/api/v1/android-tvs", json={"name": "Shield", "host": "10.9.7.7", "transport": "adb"})
+    assert created.status_code == 201, created.text
+    tv_id = created.json()["id"]
+    assert created.json()["transport"] == "adb"
+    listed = client.get("/api/v1/android-tvs").json()
+    assert listed[0]["name"] == "Shield"
+
+    class Session:
+        def status(self):
+            return {"power_state": "On", "on": True, "app": "com.google.android.tvlauncher", "transport": "adb", "reachable": True}
+
+        def power(self, action, confirm=False):
+            return {"action": action, "ok": True, "power_state": "Standby" if action == "off" else "On"}
+
+        def send_keys(self, keys, event="press", delay_ms=80, confirm=False):
+            return keys
+
+        def send_text(self, text):
+            return text
+
+        def launch(self, target):
+            return target
+
+        def apps(self):
+            return [{"id": "com.netflix.ninja", "name": "com.netflix.ninja"}]
+
+        def device_info(self):
+            return {"model": "SHIELD", "android_version": "11", "manufacturer": "NVIDIA", "transport": "adb"}
+
+        def pair_adb(self):
+            return {"paired": True, "transport": "adb"}
+
+        def start_remote_pair(self):
+            return {"pairing": True, "transport": "remote"}
+
+        def finish_remote_pair(self, code):
+            return {"paired": True, "transport": "remote"}
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr("wakehub.endpoints.android_tv_session", lambda hub, tv_id: ({"name": "Shield", "id": tv_id}, Session()))
+    assert client.get(f"/api/v1/android-tvs/{tv_id}/status").json()["power_state"] == "On"
+    refused = client.post(f"/api/v1/android-tvs/{tv_id}/power", json={"action": "off", "confirm": False})
+    assert refused.status_code == 409
+    assert client.post(f"/api/v1/android-tvs/{tv_id}/power", json={"action": "off", "confirm": True}).status_code == 200
+    sleep = client.post(f"/api/v1/android-tvs/{tv_id}/key", json={"key": "Sleep"})
+    assert sleep.status_code == 409
+    assert client.post(f"/api/v1/android-tvs/{tv_id}/key", json={"key": "Home"}).status_code == 200
+    assert client.post(f"/api/v1/android-tvs/{tv_id}/text", json={"text": "hello"}).status_code == 200
+    assert client.post(f"/api/v1/android-tvs/{tv_id}/launch", json={"app": "com.netflix.ninja"}).status_code == 200
+    assert client.get(f"/api/v1/android-tvs/{tv_id}/apps").json()["apps"][0]["id"] == "com.netflix.ninja"
+    assert client.get(f"/api/v1/android-tvs/{tv_id}/device-info").json()["model"] == "SHIELD"
+    bad = client.post(f"/api/v1/android-tvs/{tv_id}/key", json={"key": "Home", "delay_ms": True})
+    assert bad.status_code == 422
+
+
+def test_salvo_can_launch_an_android_tv_app(client, monkeypatch):
+    tv = client.post("/api/v1/android-tvs", json={"name": "Shield", "host": "10.9.7.8"}).json()
+    created = client.post(
+        "/api/v1/salvos",
+        json={
+            "name": "Shield movie",
+            "steps": [
+                {"target_kind": "android_tv", "target_id": tv["id"], "action": "launch", "app_id": "com.netflix.ninja", "delay_seconds": 0},
+                {"target_kind": "android_tv", "target_id": tv["id"], "action": "key", "key": "Play", "delay_seconds": 0},
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    seen = []
+    monkeypatch.setattr("wakehub.power.android_tv_launch", lambda *args, **kwargs: seen.append("launch"))
+    monkeypatch.setattr("wakehub.power.android_tv_key", lambda *args, **kwargs: seen.append("key"))
+    ran = client.post(f"/api/v1/salvos/{created.json()['slug']}/run", json={"confirm": True, "dry_run": False})
+    assert ran.status_code == 200, ran.text
+    assert seen == ["launch", "key"]

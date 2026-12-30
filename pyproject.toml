@@ -15,6 +15,8 @@ dependencies = [
   "pysnmp>=7.1",
   "aiortc>=1.9",
   "websockets>=13",
+  "adb-shell>=0.4.4",
+  "androidtvremote2>=0.2.0",
 ]
 
 [project.optional-dependencies]

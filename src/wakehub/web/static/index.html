@@ -186,6 +186,48 @@
     <p id="roku-icon-preview" class="sub hidden"></p>
     <div id="roku-apps" class="roku-apps"></div>
   </dialog>
+  <dialog id="android-remote" class="roku-remote">
+    <form id="android-remote-form" method="dialog" class="history-head">
+      <h2 id="android-remote-title">Android TV remote</h2>
+      <button type="submit" class="ghost" value="close">Close</button>
+    </form>
+    <p id="android-now" class="sub">Now playing will show here.</p>
+    <div class="roku-pad" role="group" aria-label="Direction pad">
+      <button type="button" data-hold="1" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Home">Home</button>
+      <button type="button" data-hold="1" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Up">Up</button>
+      <button type="button" data-hold="1" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Menu">Menu</button>
+      <button type="button" data-hold="1" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Left">Left</button>
+      <button type="button" class="primary" data-hold="1" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Select">OK</button>
+      <button type="button" data-hold="1" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Right">Right</button>
+      <button type="button" data-hold="1" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Back">Back</button>
+      <button type="button" data-hold="1" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Down">Down</button>
+      <button type="button" data-hold="1" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Info">Info</button>
+    </div>
+    <div class="roku-row" role="group" aria-label="Playback">
+      <button type="button" data-hold="1" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Rewind">Rewind</button>
+      <button type="button" data-hold="1" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="PlayPause">Play</button>
+      <button type="button" data-hold="1" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="FastForward">Forward</button>
+    </div>
+    <div class="roku-row" role="group" aria-label="Volume">
+      <button type="button" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="VolumeDown">Vol -</button>
+      <button type="button" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="VolumeMute">Mute</button>
+      <button type="button" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="VolumeUp">Vol +</button>
+    </div>
+    <div class="roku-row">
+      <button type="button" class="ghost" data-cap="android_tv_device_info" data-fields="">Device info</button>
+      <button type="button" class="ghost" data-cap="android_tv_apps" data-fields="">Refresh apps</button>
+      <button type="button" class="danger" data-cap="android_tv_key" data-fields="confirm,delay_ms,event,key,keys" data-key="Sleep">Sleep</button>
+    </div>
+    <form id="android-text-form" class="roku-type">
+      <label>Type <input name="text" maxlength="200" aria-label="Text for the Android TV"></label>
+      <button type="submit" data-cap="android_tv_text" data-fields="text">Send text</button>
+    </form>
+    <form id="android-launch-form" class="roku-type">
+      <label>Launch app <input name="app" aria-label="Package name or deep link"></label>
+      <button type="submit" data-cap="android_tv_launch" data-fields="app">Launch</button>
+    </form>
+    <div id="android-apps" class="roku-apps"></div>
+  </dialog>
   <script src="/static/app.js"></script>
   <script src="/static/power.js"></script>
 </body>

@@ -13,7 +13,7 @@ from wakehub.clients.samsung import SamsungClient
 from wakehub.clients.synaccess import SynaccessClient
 from wakehub.clients.ups import PysnmpTransport, UpsClient
 from wakehub.credentials import profile_login
-from wakehub.errors import WakeHubError
+from wakehub.errors import UpstreamError, WakeHubError
 from wakehub.hub import Hub
 from wakehub.inventory import validate_host
 from wakehub.wol import build_magic_packet, normalize_mac, send_magic_packet, wait_until_reachable
@@ -38,7 +38,9 @@ def test_target(hub: Hub, payload: dict[str, Any]) -> dict[str, Any]:
             return _roku(payload)
         if kind == "samsung":
             return _samsung(payload)
-        raise WakeHubError("kind must be wol, amt, pdu, plug, jetkvm, ups, roku, or samsung")
+        if kind == "android_tv":
+            return _android_tv(payload)
+        raise WakeHubError("kind must be wol, amt, pdu, plug, jetkvm, ups, roku, samsung, or android_tv")
     except WakeHubError as exc:
         return {"ok": False, "kind": kind, "sent": False, "message": exc.message}
 
@@ -192,6 +194,21 @@ def _roku(payload: dict[str, Any]) -> dict[str, Any]:
         "sent": False,
         "message": f"{name} ({model}) is {mode}. Control by mobile apps must be enabled. Some models need network standby to power back on.",
         "detail": info,
+    }
+
+
+def _android_tv(payload: dict[str, Any]) -> dict[str, Any]:
+    from wakehub.clients.android_tv import probe_adb
+
+    host = validate_host(str(payload.get("host") or ""))
+    port = int(payload.get("port") or payload.get("adb_port") or 5555)
+    if not probe_adb(host, port):
+        raise UpstreamError("Android TV ADB port did not answer. Enable Network debugging, or pair the remote protocol after adding the TV.")
+    return {
+        "ok": True,
+        "kind": "android_tv",
+        "sent": False,
+        "message": f"ADB port {port} answered on {host}. Pair and accept Allow on the TV before sending keys.",
     }
 
 

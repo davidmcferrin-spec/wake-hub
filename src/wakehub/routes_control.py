@@ -11,6 +11,7 @@ from wakehub.endpoints import (
     add_jetkvm,
     add_pdu,
     add_plug,
+    add_android_tv,
     add_roku,
     add_samsung,
     add_ups,
@@ -18,6 +19,7 @@ from wakehub.endpoints import (
     list_jetkvm,
     list_pdus,
     list_plugs,
+    list_android_tvs,
     list_rokus,
     list_samsung,
     list_ups,
@@ -28,6 +30,7 @@ from wakehub.endpoints import (
     refresh_pdu_outlet_names,
     remove_pdu,
     remove_plug,
+    remove_android_tv,
     remove_roku,
     remove_samsung,
     remove_ups,
@@ -35,6 +38,7 @@ from wakehub.endpoints import (
     update_jetkvm,
     update_pdu,
     update_plug,
+    update_android_tv,
     update_roku,
     update_samsung,
     update_ups,
@@ -63,6 +67,15 @@ from wakehub.power import (
     roku_search,
     roku_status,
     roku_text,
+    android_tv_apps,
+    android_tv_device_info,
+    android_tv_key,
+    android_tv_launch,
+    android_tv_pair,
+    android_tv_power,
+    android_tv_remote_pair,
+    android_tv_status,
+    android_tv_text,
     samsung_key,
     samsung_pair,
     samsung_power,
@@ -341,6 +354,54 @@ class RokuInstallIn(BaseModel):
 
 class RokuInputIn(BaseModel):
     params: dict[str, str]
+
+
+class AndroidTvIn(BaseModel):
+    name: str
+    host: str
+    adb_port: int = 5555
+    transport: str = "auto"
+    device_id: int | None = None
+    tags: list[str] | None = None
+
+
+class AndroidTvPatch(BaseModel):
+    name: str | None = None
+    host: str | None = None
+    adb_port: int | None = None
+    transport: str | None = None
+    device_id: int | None = None
+    tags: list[str] | None = None
+
+
+class AndroidTvPowerIn(BaseModel):
+    action: str
+    confirm: bool = False
+
+
+class AndroidTvKeyIn(BaseModel):
+    key: str | None = None
+    keys: list[str] | None = None
+    event: str = "press"
+    delay_ms: int = 80
+    confirm: bool = False
+
+    @field_validator("delay_ms", mode="before")
+    @classmethod
+    def delay_not_bool(cls, value: object) -> object:
+        return _reject_bool_delay(value)
+
+
+class AndroidTvTextIn(BaseModel):
+    text: str
+
+
+class AndroidTvLaunchIn(BaseModel):
+    app: str
+
+
+class AndroidTvRemotePairIn(BaseModel):
+    code: str | None = None
 
 
 class RokuSearchIn(BaseModel):
@@ -801,6 +862,70 @@ def control_router() -> APIRouter:
     @router.get("/rokus/{roku_id}/device-info", tags=["roku"])
     def roku_device_info_route(roku_id: int) -> dict[str, Any]:
         return roku_device_info(get_hub(), roku_id)
+
+    @router.get("/android-tvs", tags=["android-tv"])
+    def android_tvs() -> list[dict[str, Any]]:
+        return list_android_tvs(get_hub())
+
+    @router.post("/android-tvs", tags=["android-tv"], status_code=201)
+    def create_android_tv(body: AndroidTvIn) -> dict[str, Any]:
+        return add_android_tv(get_hub(), body.model_dump())
+
+    @router.patch("/android-tvs/{android_tv_id}", tags=["android-tv"])
+    def patch_android_tv(android_tv_id: int, body: AndroidTvPatch) -> dict[str, Any]:
+        return update_android_tv(get_hub(), android_tv_id, body.model_dump(exclude_unset=True))
+
+    @router.delete("/android-tvs/{android_tv_id}", tags=["android-tv"], status_code=204)
+    def delete_android_tv(android_tv_id: int):
+        remove_android_tv(get_hub(), android_tv_id)
+        from fastapi import Response
+
+        return Response(status_code=204)
+
+    @router.get("/android-tvs/{android_tv_id}/status", tags=["android-tv"])
+    def read_android_tv(android_tv_id: int) -> dict[str, Any]:
+        return android_tv_status(get_hub(), android_tv_id)
+
+    @router.post("/android-tvs/{android_tv_id}/power", tags=["android-tv"])
+    def android_tv_power_route(android_tv_id: int, body: AndroidTvPowerIn, request: Request) -> dict[str, Any]:
+        return android_tv_power(get_hub(), android_tv_id, body.action, confirm=body.confirm, source=request_source(request))
+
+    @router.post("/android-tvs/{android_tv_id}/pair", tags=["android-tv"])
+    def android_tv_pair_route(android_tv_id: int, request: Request) -> dict[str, Any]:
+        return android_tv_pair(get_hub(), android_tv_id, source=request_source(request))
+
+    @router.post("/android-tvs/{android_tv_id}/remote-pair", tags=["android-tv"])
+    def android_tv_remote_pair_route(android_tv_id: int, body: AndroidTvRemotePairIn, request: Request) -> dict[str, Any]:
+        return android_tv_remote_pair(get_hub(), android_tv_id, body.code, source=request_source(request))
+
+    @router.post("/android-tvs/{android_tv_id}/key", tags=["android-tv"])
+    def android_tv_key_route(android_tv_id: int, body: AndroidTvKeyIn, request: Request) -> dict[str, Any]:
+        return android_tv_key(
+            get_hub(),
+            android_tv_id,
+            key=body.key,
+            keys=body.keys,
+            event=body.event,
+            delay_ms=body.delay_ms,
+            confirm=body.confirm,
+            source=request_source(request),
+        )
+
+    @router.post("/android-tvs/{android_tv_id}/text", tags=["android-tv"])
+    def android_tv_text_route(android_tv_id: int, body: AndroidTvTextIn, request: Request) -> dict[str, Any]:
+        return android_tv_text(get_hub(), android_tv_id, body.text, source=request_source(request))
+
+    @router.post("/android-tvs/{android_tv_id}/launch", tags=["android-tv"])
+    def android_tv_launch_route(android_tv_id: int, body: AndroidTvLaunchIn, request: Request) -> dict[str, Any]:
+        return android_tv_launch(get_hub(), android_tv_id, body.app, source=request_source(request))
+
+    @router.get("/android-tvs/{android_tv_id}/apps", tags=["android-tv"])
+    def android_tv_apps_route(android_tv_id: int) -> dict[str, Any]:
+        return android_tv_apps(get_hub(), android_tv_id)
+
+    @router.get("/android-tvs/{android_tv_id}/device-info", tags=["android-tv"])
+    def android_tv_device_info_route(android_tv_id: int) -> dict[str, Any]:
+        return android_tv_device_info(get_hub(), android_tv_id)
 
     @router.get("/samsung", tags=["samsung"])
     def samsung_tvs() -> list[dict[str, Any]]:

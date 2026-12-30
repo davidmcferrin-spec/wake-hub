@@ -13,12 +13,13 @@ from wakehub.inventory import utcnow
 from wakehub.tags import canonical_tags, has_tags
 
 ACTIONS = {"wake", "on", "off", "cycle", "shutdown", "launch", "key"}
-TARGET_KINDS = {"device", "plug", "roku", "outlet", "tag"}
+TARGET_KINDS = {"device", "plug", "roku", "android_tv", "outlet", "tag"}
 ON_ERROR = {"stop", "continue"}
 _SUPPORTS = {
     "device": {"wake", "on", "off", "cycle", "shutdown"},
     "plug": {"on", "off", "cycle"},
     "roku": {"on", "off", "launch", "key"},
+    "android_tv": {"on", "off", "launch", "key"},
     "outlet": {"on", "off", "cycle"},
 }
 
@@ -175,6 +176,12 @@ def _tagged(hub: Hub, tags: list[str], action: str) -> list[dict[str, Any]]:
         for roku in list_rokus(hub):
             if has_tags(roku["tags"], tags):
                 found.append({"kind": "roku", "id": roku["id"], "name": roku["name"]})
+    if action in _SUPPORTS["android_tv"]:
+        from wakehub.endpoints import list_android_tvs
+
+        for tv in list_android_tvs(hub):
+            if has_tags(tv["tags"], tags):
+                found.append({"kind": "android_tv", "id": tv["id"], "name": tv["name"]})
     if action in _SUPPORTS["outlet"]:
         from wakehub.endpoints import list_outlet_records
 
@@ -190,7 +197,7 @@ def _one(hub: Hub, kind: str, item_id: int) -> dict[str, Any]:
         if row is None:
             return {"kind": kind, "id": item_id, "name": f"missing outlet {item_id}", "missing": True}
         return {"kind": kind, "id": row["id"], "name": row["name"], "pdu_id": row["pdu_id"], "number": row["number"], "missing": False}
-    table = {"device": "devices", "plug": "plugs", "roku": "rokus"}[kind]
+    table = {"device": "devices", "plug": "plugs", "roku": "rokus", "android_tv": "android_tvs"}[kind]
     row = hub.query_one(f"SELECT id, name FROM {table} WHERE id = ?", (item_id,))
     if row is None:
         return {"kind": kind, "id": item_id, "name": f"missing {kind} {item_id}", "missing": True}
@@ -199,7 +206,7 @@ def _one(hub: Hub, kind: str, item_id: int) -> dict[str, Any]:
 
 def _execute(hub: Hub, salvo_name: str, step: dict[str, Any], target: dict[str, Any], source: str) -> dict[str, Any]:
     from wakehub.inventory import record_action, wake_device
-    from wakehub.power import dispatch_device, plug_power, roku_key, roku_launch, roku_power
+    from wakehub.power import android_tv_key, android_tv_launch, android_tv_power, dispatch_device, plug_power, roku_key, roku_launch, roku_power
 
     action = step["action"]
     kind = target["kind"]
@@ -222,6 +229,12 @@ def _execute(hub: Hub, salvo_name: str, step: dict[str, Any], target: dict[str, 
             from wakehub.power import set_pdu_outlet
 
             set_pdu_outlet(hub, int(target["pdu_id"]), int(target["number"]), action, confirm=True, source=source)
+        elif kind == "android_tv" and action == "launch":
+            android_tv_launch(hub, item_id, str(step.get("app_id") or ""), source=source)
+        elif kind == "android_tv" and action == "key":
+            android_tv_key(hub, item_id, key=str(step.get("key") or ""), confirm=True, source=source)
+        elif kind == "android_tv":
+            android_tv_power(hub, item_id, action, confirm=True, source=source)
         elif action == "launch":
             roku_launch(
                 hub,
@@ -349,10 +362,10 @@ def _step(hub: Hub, item: object, index: int) -> dict[str, Any]:
         raise WakeHubError(f"step {index + 1} action must be wake, on, off, cycle, shutdown, launch, or key")
     kind = str(item.get("target_kind") or "")
     if kind not in TARGET_KINDS:
-        raise WakeHubError(f"step {index + 1} target must be a device, plug, roku, outlet, or tag")
+        raise WakeHubError(f"step {index + 1} target must be a device, plug, roku, android_tv, outlet, or tag")
     if kind != "tag" and action not in _SUPPORTS[kind]:
         raise WakeHubError(f"a {kind} cannot {action}")
-    if action in {"launch", "key"} and kind not in {"roku", "tag"}:
+    if action in {"launch", "key"} and kind not in {"roku", "android_tv", "tag"}:
         raise WakeHubError(f"a {kind} cannot {action}")
     try:
         delay = float(item.get("delay_seconds") or 0)
@@ -372,7 +385,7 @@ def _step(hub: Hub, item: object, index: int) -> dict[str, Any]:
             raise WakeHubError(f"step {index + 1} needs a {kind} id")
         target_id = int(target_id)
     method = str(item.get("method") or "auto")
-    if method not in {"auto", "wol", "amt", "jetkvm", "plug", "pdu", "ups", "roku", "samsung"}:
+    if method not in {"auto", "wol", "amt", "jetkvm", "plug", "pdu", "ups", "roku", "samsung", "android_tv"}:
         raise WakeHubError(f"step {index + 1} method must be auto or a control method")
     stored = {
         "target_kind": kind,
@@ -382,7 +395,11 @@ def _step(hub: Hub, item: object, index: int) -> dict[str, Any]:
         "delay_seconds": delay,
         "method": method,
     }
-    if action == "launch":
+    if action == "launch" and kind == "android_tv":
+        from wakehub.clients.android_tv import require_link
+
+        stored["app_id"] = require_link(item.get("app_id") or item.get("app"))
+    elif action == "launch":
         from wakehub.clients.roku import require_app_id, require_content_id, require_media_type
 
         stored["app_id"] = require_app_id(item.get("app_id"))
@@ -390,7 +407,11 @@ def _step(hub: Hub, item: object, index: int) -> dict[str, Any]:
             stored["content_id"] = require_content_id(item.get("content_id"))
         if item.get("media_type") not in (None, ""):
             stored["media_type"] = require_media_type(item.get("media_type"))
-    if action == "key":
+    if action == "key" and kind == "android_tv":
+        from wakehub.clients.android_tv import require_key as require_android_key
+
+        stored["key"] = require_android_key(item.get("key"))
+    elif action == "key":
         from wakehub.clients.roku import require_key
 
         stored["key"] = require_key(item.get("key"))

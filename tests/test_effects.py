@@ -34,6 +34,8 @@ CASES = [
     ("roku", "off", "PowerOff key"),
     ("samsung", "on", "KEY_POWER when the TV is reachable and not on; Wake-on-LAN only when it is unreachable and a MAC is stored"),
     ("samsung", "off", "KEY_POWER"),
+    ("android_tv", "on", "KEYCODE_WAKEUP key"),
+    ("android_tv", "off", "KEYCODE_SLEEP key"),
 ]
 
 

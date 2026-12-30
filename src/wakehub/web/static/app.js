@@ -206,6 +206,7 @@ async function pollStatus(force) {
       if (window.loadOperateStatus) await window.loadOperateStatus();
       if (window.pollAmt) window.pollAmt();
       if (window.pollRokuRemote) await window.pollRokuRemote();
+      if (window.pollAndroidRemote) await window.pollAndroidRemote();
     }
     if (state.page === "scan" && window.pollScan) await window.pollScan();
     if (state.page === "history" && window.pollHistory) await window.pollHistory();
@@ -264,11 +265,11 @@ function searchValue() {
 }
 
 function methodName(kind) {
-  return { wol: "Wake-on-LAN", amt: "AMT", pdu: "PDU outlet", plug: "plug", jetkvm: "JetKVM", ups: "UPS", roku: "Roku", samsung: "Samsung TV" }[kind] || kind;
+  return { wol: "Wake-on-LAN", amt: "AMT", pdu: "PDU outlet", plug: "plug", jetkvm: "JetKVM", ups: "UPS", roku: "Roku", samsung: "Samsung TV", android_tv: "Android TV" }[kind] || kind;
 }
 
 function methodShort(kind) {
-  return { wol: "WOL", amt: "AMT", pdu: "PDU", plug: "plug", jetkvm: "JetKVM", ups: "UPS", roku: "Roku", samsung: "Samsung" }[kind] || methodName(kind);
+  return { wol: "WOL", amt: "AMT", pdu: "PDU", plug: "plug", jetkvm: "JetKVM", ups: "UPS", roku: "Roku", samsung: "Samsung", android_tv: "Android TV" }[kind] || methodName(kind);
 }
 
 function effectNote(kind, action) {
@@ -289,8 +290,8 @@ function activeKind(device, action) {
 }
 
 const ACTION_KINDS = {
-  on: ["wol", "plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung"],
-  off: ["plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung"],
+  on: ["wol", "plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung", "android_tv"],
+  off: ["plug", "pdu", "amt", "ups", "jetkvm", "roku", "samsung", "android_tv"],
   reboot: ["amt", "plug", "pdu", "ups", "jetkvm"],
   cycle: ["plug", "pdu", "amt", "ups", "jetkvm"],
   shutdown: ["amt", "ups", "jetkvm"],
@@ -405,7 +406,7 @@ function deviceCard(device) {
 
 function hardwareChoices(kind, selected) {
   const power = state.power || {};
-  const rows = { amt: power.amts, jetkvm: power.jetkvms, plug: power.plugs, pdu: power.pdus, ups: power.ups, roku: power.rokus, samsung: power.samsung }[kind] || [];
+  const rows = { amt: power.amts, jetkvm: power.jetkvms, plug: power.plugs, pdu: power.pdus, ups: power.ups, roku: power.rokus, samsung: power.samsung, android_tv: power.androidTvs }[kind] || [];
   const options = rows.map((row) => `<option value="${row.id}" ${Number(selected) === Number(row.id) ? "selected" : ""}>${escapeHtml(row.name)}</option>`).join("");
   return `<select class="method-target" aria-label="${escapeHtml(methodName(kind))}"><option value="">New</option>${options}</select>`;
 }
@@ -431,7 +432,7 @@ function deviceMac() {
 
 function methodRow(method, open) {
   const kind = method.kind || "wol";
-  const ref = method.amt_id || method.jetkvm_id || method.plug_id || method.pdu_id || method.ups_id || method.roku_id || method.samsung_id || "";
+  const ref = method.amt_id || method.jetkvm_id || method.plug_id || method.pdu_id || method.ups_id || method.roku_id || method.samsung_id || method.android_tv_id || "";
   const record = findMethodRecord(kind, ref);
   const login = (state.power && state.power.profiles || []).map((item) => `<option value="${item.id}" ${record && Number(record.credential_profile_id) === Number(item.id) ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("");
   const fields = kind === "wol" ? `<p class="sub">Uses this device's MAC address and broadcast.</p>` : `
@@ -458,7 +459,7 @@ function methodRow(method, open) {
 
 function findMethodRecord(kind, id) {
   const power = state.power || {};
-  const rows = { amt: power.amts, jetkvm: power.jetkvms, plug: power.plugs, pdu: power.pdus, ups: power.ups, roku: power.rokus, samsung: power.samsung }[kind] || [];
+  const rows = { amt: power.amts, jetkvm: power.jetkvms, plug: power.plugs, pdu: power.pdus, ups: power.ups, roku: power.rokus, samsung: power.samsung, android_tv: power.androidTvs }[kind] || [];
   return rows.find((row) => Number(row.id) === Number(id)) || null;
 }
 
@@ -525,6 +526,7 @@ function editorHtml() {
                 <option value="ups">UPS</option>
                 <option value="roku">Roku</option>
                 <option value="samsung">Samsung TV</option>
+                <option value="android_tv">Android TV</option>
                 <option value="wol">Wake-on-LAN</option>
               </select>
             </label>
@@ -559,7 +561,7 @@ function editorHtml() {
 }
 
 function linkedHardware(kind, item) {
-  const key = { amt: "amt_id", jetkvm: "jetkvm_id", plug: "plug_id", roku: "roku_id", samsung: "samsung_id" }[kind];
+  const key = { amt: "amt_id", jetkvm: "jetkvm_id", plug: "plug_id", roku: "roku_id", samsung: "samsung_id", android_tv: "android_tv_id" }[kind];
   if (!key) return false;
   const mentioned = (state.devices || []).some((device) => (device.methods || []).some((method) => method.kind === kind && Number(method[key]) === Number(item.id)));
   return mentioned || Boolean(item.device_id);
@@ -575,6 +577,7 @@ function hardwareInventory() {
     ...(power.ups || []).map((item) => ({ kind: "ups", label: "UPS", item })),
     ...(power.rokus || []).filter((item) => !linkedHardware("roku", item)).map((item) => ({ kind: "roku", label: "Roku", item })),
     ...(power.samsung || []).filter((item) => !linkedHardware("samsung", item)).map((item) => ({ kind: "samsung", label: "Samsung TV", item })),
+    ...(power.androidTvs || []).filter((item) => !linkedHardware("android_tv", item)).map((item) => ({ kind: "android_tv", label: "Android TV", item })),
   ];
 }
 
@@ -592,6 +595,7 @@ function removeCap(kind) {
     ups: "remove_ups",
     roku: "remove_roku",
     samsung: "remove_samsung",
+    android_tv: "remove_android_tv",
   }[kind] || "remove_device";
 }
 
@@ -675,7 +679,7 @@ function salvoRecordOptions(kind, selected) {
       if (outlet.id) outlets.push({ id: outlet.id, name: `${pdu.name} ${outlet.name}` });
     });
   });
-  const records = kind === "device" ? state.devices : kind === "plug" ? ((state.power && state.power.plugs) || []) : kind === "outlet" ? outlets : ((state.power && state.power.rokus) || []);
+  const records = kind === "device" ? state.devices : kind === "plug" ? ((state.power && state.power.plugs) || []) : kind === "outlet" ? outlets : kind === "android_tv" ? ((state.power && state.power.androidTvs) || []) : ((state.power && state.power.rokus) || []);
   if (!records.length) return `<option value="">No ${kind} records</option>`;
   return records.map((item) => `<option value="${escapeHtml(item.id)}" ${String(selected) === String(item.id) ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("");
 }
@@ -688,7 +692,7 @@ function salvoStepHtml(step) {
     : step.action === "key"
       ? `<input class="salvo-key" value="${escapeHtml(step.key || "")}" placeholder="Home" aria-label="Roku key"><input class="salvo-app" type="hidden" value="">`
       : `<input class="salvo-key" type="hidden" value=""><input class="salvo-app" type="hidden" value="">`;
-  const kinds = [["tag", "Tags"], ["device", "Computer"], ["plug", "Plug"], ["roku", "Roku"], ["outlet", "PDU outlet"]]
+  const kinds = [["tag", "Tags"], ["device", "Computer"], ["plug", "Plug"], ["roku", "Roku"], ["android_tv", "Android TV"], ["outlet", "PDU outlet"]]
     .map(([value, label]) => `<option value="${value}" ${kind === value ? "selected" : ""}>${label}</option>`).join("");
   const target = kind === "tag"
     ? `<input class="salvo-tags" value="${escapeHtml(step.tags || "")}" placeholder="#Lights #LivingRoom" aria-label="Tags"><input class="salvo-id" type="hidden" value="">`
@@ -981,6 +985,7 @@ function renderDevices() {
           <option value="ups">UPS</option>
           <option value="roku">Roku</option>
           <option value="samsung">Samsung</option>
+          <option value="android_tv">Android TV</option>
         </select>
       </label>
     </div>
@@ -1655,7 +1660,7 @@ function readMethods(form) {
   return rows.map((row) => {
     const kind = row.dataset.kind;
     if (kind === "wol") return { kind: "wol" };
-    const key = { amt: "amt_id", jetkvm: "jetkvm_id", plug: "plug_id", pdu: "pdu_id", ups: "ups_id", roku: "roku_id", samsung: "samsung_id" }[kind];
+    const key = { amt: "amt_id", jetkvm: "jetkvm_id", plug: "plug_id", pdu: "pdu_id", ups: "ups_id", roku: "roku_id", samsung: "samsung_id", android_tv: "android_tv_id" }[kind];
     const select = row.querySelector(".method-target");
     const id = Number((select && select.value) || (!select && row.dataset.ref) || 0);
     const method = { kind };
@@ -2260,7 +2265,7 @@ document.body.addEventListener("click", (event) => {
     const actions = list.querySelector(":scope > .row-actions");
     if ((kind === "amt" || kind === "jetkvm") && wol) list.insertBefore(node, wol);
     else if (kind === "wol") {
-      const after = rows.find((row) => ["plug", "pdu", "ups", "roku", "samsung"].includes(row.dataset.kind));
+      const after = rows.find((row) => ["plug", "pdu", "ups", "roku", "samsung", "android_tv"].includes(row.dataset.kind));
       if (after) list.insertBefore(node, after);
       else if (actions) list.insertBefore(node, actions);
       else list.append(node);

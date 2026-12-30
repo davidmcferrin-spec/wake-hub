@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from wakehub.clients.amt import AmtClient
@@ -29,6 +30,7 @@ TABLES = {
     "ups": "ups_cards",
     "roku": "rokus",
     "samsung": "samsung_tvs",
+    "android_tv": "android_tvs",
 }
 
 
@@ -1216,6 +1218,186 @@ def store_samsung_token(hub: Hub, samsung_id: int, token: str) -> None:
         "UPDATE samsung_tvs SET token_enc = ?, updated_at = ? WHERE id = ?",
         (encrypt(hub.cipher, token), utcnow(), samsung_id),
     )
+
+
+def public_android_tv(row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "host": row["host"],
+        "adb_port": row["adb_port"],
+        "transport": row["transport"],
+        "device_id": row["device_id"],
+        "tags": _stored_tags(row),
+        "remote_paired": bool(row["remote_paired"]),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def list_android_tvs(hub: Hub) -> list[dict[str, Any]]:
+    return [public_android_tv(row) for row in hub.query("SELECT * FROM android_tvs ORDER BY name COLLATE NOCASE")]
+
+
+def add_android_tv(hub: Hub, payload: dict[str, Any]) -> dict[str, Any]:
+    from wakehub.clients.android_tv import require_transport
+
+    fields = _stamp(
+        {
+            "name": _require_name(payload),
+            "host": _require_host(payload),
+            "adb_port": int(payload.get("adb_port") or payload.get("port") or 5555),
+            "transport": require_transport(payload.get("transport") or "auto"),
+            "device_id": payload.get("device_id"),
+            "tags": "[]",
+        }
+    )
+    assert_available(hub, "android_tv", fields["host"])
+    with hub.transaction():
+        fields["tags"] = json.dumps(canonical_tags(hub, payload.get("tags")))
+        item_id = hub.write(
+            """
+            INSERT INTO android_tvs (name, host, adb_port, transport, device_id, tags, remote_paired, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+            """,
+            (
+                fields["name"],
+                fields["host"],
+                fields["adb_port"],
+                fields["transport"],
+                fields["device_id"],
+                fields["tags"],
+                fields["created_at"],
+                fields["updated_at"],
+            ),
+        )
+    _link(hub, fields["device_id"], {"kind": "android_tv", "android_tv_id": item_id})
+    bind_identity(hub, "android_tv", item_id, fields["host"])
+    ensure_android_secrets(hub)
+    return public_android_tv(_row(hub, "android_tv", item_id))
+
+
+def update_android_tv(hub: Hub, tv_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    from wakehub.clients.android_tv import require_transport
+
+    current = _row(hub, "android_tv", tv_id)
+    host = _updated_host(payload, current)
+    assert_available(hub, "android_tv", host, exclude_id=tv_id)
+    transport = require_transport(payload["transport"]) if "transport" in payload else current["transport"]
+    hub.write(
+        """
+        UPDATE android_tvs SET name=?, host=?, adb_port=?, transport=?, device_id=?, updated_at=? WHERE id=?
+        """,
+        (
+            payload.get("name") or current["name"],
+            host,
+            int(payload.get("adb_port") if payload.get("adb_port") is not None else payload.get("port") if payload.get("port") is not None else current["adb_port"]),
+            transport,
+            payload["device_id"] if "device_id" in payload else current["device_id"],
+            utcnow(),
+            tv_id,
+        ),
+    )
+    _apply_tags(hub, "android_tvs", tv_id, payload)
+    bind_identity(hub, "android_tv", tv_id, host)
+    return public_android_tv(_row(hub, "android_tv", tv_id))
+
+
+def remove_android_tv(hub: Hub, tv_id: int) -> None:
+    _row(hub, "android_tv", tv_id)
+    from wakehub.removal import detach
+
+    detach(hub, "android_tv", tv_id)
+    hub.write("DELETE FROM android_tvs WHERE id = ?", (tv_id,))
+
+
+def mark_android_remote_paired(hub: Hub, tv_id: int) -> None:
+    hub.write_log(
+        "UPDATE android_tvs SET remote_paired = 1, updated_at = ? WHERE id = ?",
+        (utcnow(), tv_id),
+    )
+
+
+def ensure_android_secrets(hub: Hub) -> dict[str, str]:
+    cached = getattr(hub, "_android_secrets", None)
+    if cached:
+        return cached
+    private = _plain(hub, hub.setting("android_adb_key"))
+    public = hub.setting("android_adb_pub") or ""
+    cert = _plain(hub, hub.setting("android_remote_cert"))
+    key = _plain(hub, hub.setting("android_remote_key"))
+    if not private or not public:
+        private, public = _new_adb_key()
+        _store_setting(hub, "android_adb_key", encrypt(hub.cipher, private))
+        _store_setting(hub, "android_adb_pub", public)
+    if not cert or not key:
+        cert, key = _new_remote_cert()
+        _store_setting(hub, "android_remote_cert", encrypt(hub.cipher, cert))
+        _store_setting(hub, "android_remote_key", encrypt(hub.cipher, key))
+    secrets = {"adb_private": private, "adb_public": public, "remote_cert": cert, "remote_key": key}
+    hub._android_secrets = secrets
+    return secrets
+
+
+def _store_setting(hub: Hub, key: str, value: str) -> None:
+    hub.write_log(
+        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+
+
+def _new_adb_key() -> tuple[str, str]:
+    import tempfile
+    from pathlib import Path
+
+    from adb_shell.auth.keygen import keygen
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = str(Path(tmp) / "adbkey")
+        keygen(path)
+        return Path(path).read_text(encoding="utf-8"), Path(path + ".pub").read_text(encoding="utf-8")
+
+
+def _new_remote_cert() -> tuple[str, str]:
+    from androidtvremote2.certificate_generator import generate_selfsigned_cert
+
+    cert, key = generate_selfsigned_cert("wake-hub")
+    return cert.decode("utf-8"), key.decode("utf-8")
+
+
+def android_tv_session(hub: Hub, tv_id: int):
+    from wakehub.clients.android_adb import AdbShellTransport
+    from wakehub.clients.android_remote import RemoteProtocolTransport
+    from wakehub.clients.android_tv import AndroidTvSession
+
+    row = _row(hub, "android_tv", tv_id)
+    secrets = ensure_android_secrets(hub)
+    certfile, keyfile = _materialize_remote_cert(hub, secrets)
+    adb = AdbShellTransport(row["host"], secrets["adb_private"], secrets["adb_public"], port=row["adb_port"])
+    remote = RemoteProtocolTransport(row["host"], certfile, keyfile, paired=bool(row["remote_paired"]))
+    return row, AndroidTvSession(row["host"], transport=row["transport"], adb=adb, remote=remote)
+
+
+def _materialize_remote_cert(hub: Hub, secrets: dict[str, str]) -> tuple[str, str]:
+    folder = hub.settings.data_dir / "androidtv"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        certfile = folder / "remote.crt"
+        keyfile = folder / "remote.key"
+        certfile.write_text(secrets["remote_cert"], encoding="utf-8")
+        keyfile.write_text(secrets["remote_key"], encoding="utf-8")
+        certfile.chmod(0o600)
+        keyfile.chmod(0o600)
+        return str(certfile), str(keyfile)
+    except OSError:
+        import tempfile
+
+        folder = Path(tempfile.mkdtemp(prefix="wakehub-atv-"))
+        certfile = folder / "remote.crt"
+        keyfile = folder / "remote.key"
+        certfile.write_text(secrets["remote_cert"], encoding="utf-8")
+        keyfile.write_text(secrets["remote_key"], encoding="utf-8")
+        return str(certfile), str(keyfile)
 
 
 def samsung_client(hub: Hub, samsung_id: int) -> tuple[Any, SamsungClient]:
